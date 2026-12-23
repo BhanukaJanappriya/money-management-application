@@ -47,6 +47,7 @@ Income of 150,000 with rent of 35,000 and internet of 5,000 leaves 110,000 to sh
 
 - **Changed your percentages or a bill?** The change applies from your next income. Earlier months keep the values used at the time.
 - **Was a bill different this month?** Use **Correct amount** in Bills. A cheaper bill sends the difference to Savings.
+- **Date boxes** follow the date format in your Windows region settings.
 - **Unspent money** stays in its category. Settings can move it to Savings instead.
 
 ## Backups

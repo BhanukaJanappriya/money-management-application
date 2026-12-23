@@ -16,7 +16,7 @@ asarUnpack:
   - '**/*.node'
 # The database package ships a ready made binary, so nothing is compiled here.
 npmRebuild: false
-electronLanguages: [en-US, en-GB]
+electronLanguages: [en-US]
 win:
   target: nsis
 nsis:
