@@ -20,6 +20,8 @@ const devUrl = (): string | undefined => (app.isPackaged ? undefined : process.e
 /** Must run before the app is ready. */
 export function prepareOffline(): void {
   protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true } }])
+  // Day first in date boxes, the same as everywhere else in the app.
+  app.commandLine.appendSwitch('lang', 'en-GB')
   app.commandLine.appendSwitch('disable-background-networking')
   app.commandLine.appendSwitch('disable-component-update')
   // No host name can be resolved, whatever asks for it.
@@ -73,4 +75,11 @@ export function createWindow(): BrowserWindow {
   window.webContents.on('will-attach-webview', (event) => event.preventDefault())
   void window.loadURL(devUrl() ?? `${ORIGIN}/index.html`)
   return window
+}
+
+/** Only the app's own page may call the main process. */
+export function isOwnPage(url: string | undefined): boolean {
+  if (!url) return false
+  const dev = devUrl()
+  return url.startsWith(`${ORIGIN}/`) || (dev !== undefined && new URL(url).origin === new URL(dev).origin)
 }
