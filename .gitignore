@@ -1,0 +1,34 @@
+# Dependencies and build output
+node_modules/
+out/
+release/
+coverage/
+test-results/
+playwright-report/
+*.tsbuildinfo
+*.config.ts.*.mjs
+
+# User data must never be committed
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.ppbackup
+keys.json
+/data/
+/backups/
+
+# Secrets
+.env
+.env.*
+*.pem
+*.pfx
+*.p12
+
+# OS, editors, logs
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
+.claude/
