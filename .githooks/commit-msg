@@ -1,0 +1,23 @@
+#!/bin/sh
+# Rejects commit messages that break the project's Git rules.
+# Only the real message is checked: comment lines and the verbose diff are dropped.
+LC_ALL=C
+export LC_ALL
+
+msg=$(sed -e '/^# -* >8 -*$/,$d' -e '/^#/d' "$1")
+
+fail() {
+  echo "commit-msg: rejected. $1" >&2
+  exit 1
+}
+
+en_dash=$(printf '\342\200\223')
+em_dash=$(printf '\342\200\224')
+
+printf '%s\n' "$msg" | grep -q -e '--' && fail "Do not use two hyphens in a row."
+printf '%s\n' "$msg" | grep -qF -e "$en_dash" && fail "Do not use an en dash."
+printf '%s\n' "$msg" | grep -qF -e "$em_dash" && fail "Do not use an em dash."
+printf '%s\n' "$msg" | grep -qi -e 'co-authored-by' && fail "Do not add a co-author line."
+printf '%s\n' "$msg" | grep -qi -e 'generated with' && fail "Do not add a generator line."
+printf '%s\n' "$msg" | grep -qiE -e '(^|[^a-z0-9])(ai|a\.i\.|claude|anthropic)([^a-z0-9]|$)' && fail "Do not mention AI tools."
+exit 0
