@@ -1,1 +1,114 @@
-@import 'tailwindcss';
+@import 'tailwindcss' source('..');
+
+@custom-variant dark (&:where([data-theme='dark'] *));
+
+:root {
+  color-scheme: light;
+  --c-page: #f3f6f4;
+  --c-panel: #ffffff;
+  --c-sunken: #e9eeeb;
+  --c-line: #d5ddd9;
+  --c-control: #83918b;
+  --c-ink: #16211d;
+  --c-soft: #52615b;
+  --c-accent: #0b6b50;
+  --c-accent-ink: #ffffff;
+  --c-accent-soft: #dcefe7;
+  --c-near: #8a5300;
+  --c-near-soft: #fdf0d8;
+  --c-near-fill: #d98a0b;
+  --c-over: #b3261e;
+  --c-over-soft: #fbe5e2;
+  --c-chart-1: #0f8a68;
+  --c-chart-2: #c2571a;
+}
+[data-theme='dark'] {
+  color-scheme: dark;
+  --c-page: #111715;
+  --c-panel: #1a211f;
+  --c-sunken: #262f2c;
+  --c-line: #323d39;
+  --c-control: #75857e;
+  --c-ink: #ecf2ef;
+  --c-soft: #a9b8b1;
+  --c-accent: #5cc7a2;
+  --c-accent-ink: #06241a;
+  --c-accent-soft: #1d3a30;
+  --c-near: #f0b45a;
+  --c-near-soft: #3a2c12;
+  --c-near-fill: #e0a040;
+  --c-over: #ff9b90;
+  --c-over-soft: #45211d;
+  --c-chart-1: #1fa37e;
+  --c-chart-2: #d8702f;
+}
+
+@theme inline {
+  --color-page: var(--c-page);
+  --color-panel: var(--c-panel);
+  --color-sunken: var(--c-sunken);
+  --color-line: var(--c-line);
+  --color-control: var(--c-control);
+  --color-ink: var(--c-ink);
+  --color-soft: var(--c-soft);
+  --color-accent: var(--c-accent);
+  --color-accent-ink: var(--c-accent-ink);
+  --color-accent-soft: var(--c-accent-soft);
+  --color-near: var(--c-near);
+  --color-near-soft: var(--c-near-soft);
+  --color-near-fill: var(--c-near-fill);
+  --color-over: var(--c-over);
+  --color-over-soft: var(--c-over-soft);
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    background: var(--c-page);
+    color: var(--c-ink);
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  button:not(:disabled),
+  summary,
+  select {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: 2px;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  dialog::backdrop {
+    background: rgb(8 14 12 / 0.55);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      transition: none !important;
+      animation: none !important;
+    }
+  }
+}
+
+@utility input {
+  width: 100%;
+  min-height: 2.5rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--c-control);
+  background: var(--c-panel);
+  color: var(--c-ink);
+  padding: 0.4rem 0.7rem;
+}
+@utility money {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
