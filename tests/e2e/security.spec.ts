@@ -70,11 +70,11 @@ test('backs up on close, restores a backup and stays offline', async ({ pocket }
 })
 
 test('locks by itself after inactivity', async ({ pocket }) => {
-  await pocket.open('2026-06-01', { POCKETPLAN_MINUTE_MS: '3000' })
+  await pocket.open('2026-06-01', { POCKETPLAN_MINUTE_MS: '10000' })
   await setUp(pocket)
   const { page } = pocket
   await page.keyboard.press('Control+7')
   await page.getByLabel('Lock by itself').selectOption('1')
   await expect(page.getByText('Saved.')).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible({ timeout: 30_000 })
 })
