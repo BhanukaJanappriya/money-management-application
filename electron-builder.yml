@@ -1,0 +1,35 @@
+appId: com.pocketplan.app
+productName: PocketPlan
+copyright: Copyright (c) 2026 Bhanuka Janappriya
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+  - '!**/*.map'
+  # Only the Windows x64 database binary is needed.
+  - '!node_modules/better-sqlite3-multiple-ciphers/{deps,src}/**'
+  - '!node_modules/better-sqlite3-multiple-ciphers/prebuilds/{darwin,linux}*'
+  - '!node_modules/better-sqlite3-multiple-ciphers/prebuilds/win32-arm64.node'
+asarUnpack:
+  - '**/*.node'
+# The database package ships a ready made binary, so nothing is compiled here.
+npmRebuild: false
+electronLanguages: [en-US]
+win:
+  target: nsis
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: PocketPlan
+  # Uninstalling never deletes the user's budget.
+  deleteAppDataOnUninstall: false
+publish: null
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
