@@ -1,15 +1,97 @@
 # PocketPlan
 
-An offline personal money manager for Windows. Add your income, and PocketPlan sets aside your bills, splits the rest across your categories and tracks every expense against those amounts.
+An offline personal money manager for Windows 10 and 11.
 
-This project is under construction. See the milestones in the commit history.
+At the start of the month you add your income. PocketPlan sets aside your fixed bills, splits the rest across your categories by percentage, and tracks every expense against those amounts. Everything is stored in an encrypted database on your own PC. The app never goes online.
+
+## What it does
+
+- **Splits your income.** Bills first, in order of importance, then your percentages. Leftover cents go to Savings.
+- **Shows what is safe to spend today**, based on your daily spending categories and the days left in the month.
+- **Records fixed bills for you** on the day they are due, even if the app was closed that day.
+- **Quick expenses.** Press Ctrl+N on any screen.
+- **Warns before a category goes over** and offers to move money from another one.
+- **Goals** for savings and investments, with the amount needed each month.
+- **Reports** with charts, a month summary and CSV export.
+- **Private.** Password lock, automatic lock and encrypted backups.
+
+### An example
+
+Income of 150,000 with rent of 35,000 and internet of 5,000 leaves 110,000 to share out:
+
+| Category | Share | Amount |
+| --- | --- | --- |
+| Food | 35% | 38,500 |
+| Education | 20% | 22,000 |
+| Investments | 15% | 16,500 |
+| Transport | 10% | 11,000 |
+| Savings | 10% | 11,000 |
+| Other | 10% | 11,000 |
+
+## Install
+
+1. Build the installer as described below, or copy `PocketPlan Setup 1.0.0.exe` from another PC. No internet is needed to install or use it.
+2. Run it. The installer is not signed with a paid certificate, so Windows may show "Windows protected your PC". Choose **More info**, then **Run anyway**.
+3. Open PocketPlan and follow the setup: currency, password, categories, bills and your first income.
+
+**Write down the recovery key shown during setup.** Without your password or that key, your data cannot be recovered by anyone.
+
+## Everyday use
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+N | Add expense |
+| Ctrl+I | Add income |
+| Ctrl+1 to Ctrl+7 | Switch screen |
+| Ctrl+L | Lock |
+
+- **Changed your percentages or a bill?** The change applies from your next income. Earlier months keep the values used at the time.
+- **Was a bill different this month?** Use **Correct amount** in Bills. A cheaper bill sends the difference to Savings.
+- **Unspent money** stays in its category. Settings can move it to Savings instead.
+
+## Backups
+
+PocketPlan saves a backup each time you close it and keeps the last 10. They go to `Documents\PocketPlan Backups` unless you choose another folder in Settings. A folder on a USB drive also protects you if the PC breaks.
+
+To restore, use **Settings, Restore a backup**, or the link on the first or lock screen. You need the password or recovery key from the time the backup was made. The file is checked first, and a safety copy of your current data is saved before anything is replaced.
+
+Your data lives in `%APPDATA%\PocketPlan`. Uninstalling the app does not delete it.
 
 ## Development
 
-Requires Node.js 22.12 or newer.
+Requires Node.js 22.12 or newer on Windows.
 
 ```
 npm install
 git config core.hooksPath .githooks
 npm run dev
 ```
+
+| Command | Purpose |
+| --- | --- |
+| `npm run typecheck` | Check types |
+| `npm run lint` | Check code style |
+| `npm test` | Unit and database tests |
+| `npm run test:e2e` | Build the app and drive it with Playwright |
+| `npm run dist` | Create the installer in `release/` |
+
+If Electron is missing after installing, run `node node_modules/electron/install.js` once.
+
+### How it is built
+
+- `src/core` holds the money rules as pure functions, with no interface or database code.
+- `src/main` is the Electron main process. Only it can reach the database, files and keys.
+- `src/preload` is a small typed bridge. The interface runs sandboxed with context isolation.
+- `src/renderer` is the React interface.
+- `tests` holds unit, integration and end to end tests.
+
+Money is always stored as whole cents. Balances are calculated from the recorded entries and never stored, so a correction to an old entry is always reflected everywhere.
+
+### Security
+
+- The database is encrypted with a random 256 bit key. That key is stored only in wrapped form, once with your password and once with your recovery key, using scrypt and AES-256-GCM.
+- A strict Content Security Policy, a block on all outgoing requests and disabled host lookups keep the app offline.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
