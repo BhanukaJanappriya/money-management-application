@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -13,6 +14,6 @@ export default defineConfig({
     root: 'src/renderer',
     plugins: [react(), tailwindcss()],
     // Inlined data: assets would need a looser security policy.
-    build: { rollupOptions: { input: 'src/renderer/index.html' }, assetsInlineLimit: 0 }
+    build: { rollupOptions: { input: resolve('src/renderer/index.html') }, assetsInlineLimit: 0 }
   }
 })
