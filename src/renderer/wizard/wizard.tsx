@@ -8,7 +8,7 @@ import { moneyFor, useApp } from '../app-context'
 import { BudgetEditor, draftProblem, newKey, readPercent, type DraftCategory } from '../components/budget-editor'
 import { BreakdownList } from '../components/income'
 import { PasswordInput, passwordProblem, RecoveryKey, RestoreBackup } from '../components/security'
-import { Button, Field, IconButton, MoneyInput, Toasts } from '../components/ui'
+import { Brand, Button, Field, IconButton, MoneyInput, Toasts } from '../components/ui'
 
 interface DraftBill {
   key: string
@@ -179,7 +179,7 @@ export function Wizard({ onDone }: { onDone: () => void }) {
   return (
     <main className="flex h-full flex-col">
       <header className="flex items-center justify-between border-b border-line bg-panel px-8 py-4">
-        <p className="font-bold text-accent">PocketPlan</p>
+        <Brand />
         <p className="text-soft">
           Step {step + 1} of {STEPS.length}: {STEPS[step]}
         </p>

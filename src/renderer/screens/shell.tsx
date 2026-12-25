@@ -5,7 +5,7 @@ import { call } from '../api'
 import { useApp } from '../app-context'
 import { ExpenseForm } from '../components/expense-form'
 import { BreakdownDialog, IncomeForm } from '../components/income'
-import { Toasts } from '../components/ui'
+import { Brand, Toasts } from '../components/ui'
 import { Bills } from './bills'
 import { Budget } from './budget'
 import { Dashboard } from './dashboard'
@@ -66,7 +66,9 @@ export function Shell() {
   return (
     <div className="flex h-full">
       <nav aria-label="Main" className="flex w-52 shrink-0 flex-col gap-0.5 border-r border-line bg-panel p-3">
-        <p className="px-3 pt-2 pb-5 text-lg font-bold text-accent">PocketPlan</p>
+        <div className="px-3 pt-2 pb-5 text-lg">
+          <Brand />
+        </div>
         {SCREENS.map(({ name, label, icon: Icon }, i) => (
           <button key={name} type="button" title={`Ctrl+${i + 1}`} aria-current={name === screen ? 'page' : undefined} onClick={() => setScreen(name)} className={`${item} ${name === screen ? 'bg-accent-soft font-semibold' : 'text-soft hover:bg-sunken hover:text-ink'}`}>
             <Icon size={18} aria-hidden /> {label}

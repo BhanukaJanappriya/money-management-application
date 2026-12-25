@@ -1,6 +1,7 @@
 import { app, BrowserWindow, protocol, session, net } from 'electron'
 import { join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import icon from '../../build/icon.ico?asset'
 
 const ORIGIN = 'app://pocketplan'
 const CSP = [
@@ -58,6 +59,7 @@ export function createWindow(): BrowserWindow {
     show: false,
     autoHideMenuBar: true,
     title: 'PocketPlan',
+    icon,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,

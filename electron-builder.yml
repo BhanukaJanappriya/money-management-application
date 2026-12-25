@@ -19,12 +19,15 @@ npmRebuild: false
 electronLanguages: [en-US]
 win:
   target: nsis
+  icon: build/icon.ico
 nsis:
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   shortcutName: PocketPlan
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
   # Uninstalling never deletes the user's budget.
   deleteAppDataOnUninstall: false
 publish: null

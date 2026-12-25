@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ComponentType
 import { CircleAlert, CircleCheck, CircleDashed, CircleX, X } from 'lucide-react'
 import type { Status } from '../../core/ledger'
 import { useApp, type Money } from '../app-context'
+import logo from '../assets/logo.png'
 
 type Look = 'main' | 'plain' | 'quiet' | 'danger'
 const LOOKS: Record<Look, string> = {
@@ -207,5 +208,14 @@ export function Toasts() {
         </div>
       ))}
     </div>
+  )
+}
+
+/** The app's icon and name. The name beside it already says what the picture is. */
+export function Brand() {
+  return (
+    <p className="flex items-center gap-2 font-bold text-accent">
+      <img src={logo} alt="" width={28} height={28} /> PocketPlan
+    </p>
   )
 }

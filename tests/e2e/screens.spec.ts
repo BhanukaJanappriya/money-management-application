@@ -67,6 +67,8 @@ test('expenses can be searched, filtered, edited and deleted', async ({ pocket }
 test('every screen fits the smallest window', async ({ pocket }) => {
   await pocket.open('2026-06-10')
   await setUp(pocket)
+  // The logo really loads under the strict security policy.
+  await expect.poll(() => pocket.page.locator('nav img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(96)
   const { page } = pocket
   await pocket.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(900, 620))
   for (const [i, heading] of ['June 2026', 'Expenses', 'Budget', 'Bills', 'Goals', 'Reports', 'Settings'].entries()) {

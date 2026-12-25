@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { call } from '../api'
 import { useApp } from '../app-context'
 import { PasswordInput, passwordProblem, RestoreBackup } from '../components/security'
-import { Button, Field, Toasts } from '../components/ui'
+import { Brand, Button, Field, Toasts } from '../components/ui'
 
 export function LockScreen() {
   const { act, reloadStatus } = useApp()
@@ -45,7 +45,7 @@ export function LockScreen() {
         }}
       >
         <div>
-          <p className="font-bold text-accent">PocketPlan</p>
+          <Brand />
           <h1 className="text-2xl font-semibold">{mode === 'password' ? 'Welcome back' : 'Set a new password'}</h1>
         </div>
         {mode === 'password' ? (
