@@ -70,3 +70,14 @@ export const sum = (values: Iterable<number>): number => {
   for (const value of values) total += value
   return total
 }
+
+/** Exchange rates are whole millionths: 302.5 rupees for one dollar is 302,500,000. */
+export const RATE_DECIMALS = 6
+export const MAX_RATE = 1_000_000_000_000
+
+/** Turns an amount in another currency into this budget's currency, rounded to the nearest cent. */
+export function convertMoney(amount: Cents, from: Currency, rateMicros: number, to: Currency): Cents {
+  const top = BigInt(amount) * BigInt(rateMicros) * 10n ** BigInt(to.decimals)
+  const bottom = 10n ** BigInt(RATE_DECIMALS + from.decimals)
+  return Number((top * 2n + bottom) / (bottom * 2n))
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { allocateIncome, replayMonth, splitByPercent, type IncomeWithRules, type Share } from '../../src/core/allocation'
+import { allocateIncome, allocateMonth, fillAutomatic, replayMonth, splitByPercent, type IncomeWithRules, type Share } from '../../src/core/allocation'
 import { sum } from '../../src/core/money'
 
 const [FOOD, EDUCATION, INVESTMENTS, TRANSPORT, SAVINGS, OTHER] = [1, 2, 3, 4, 5, 6]
@@ -94,5 +94,41 @@ describe('allocation', () => {
       })
       for (const b of randomBills) expect(funded.get(b.billMonthId) ?? 0).toBeLessThanOrEqual(b.target)
     }
+  })
+})
+
+describe('month split', () => {
+  const needs = [{ name: 'rent', target: 3_500_000 }, { name: 'investments', target: 1_000_000 }]
+
+  it('sets bills and fixed amounts aside first, then shares the rest', () => {
+    const r = allocateMonth(14_500_000, needs, shares, SAVINGS)
+    expect(r.funded.map((f) => f.amount)).toEqual([3_500_000, 1_000_000])
+    expect(amounts(r)[FOOD]).toBe(3_500_000)
+    expect(r.shortfall).toBe(0)
+  })
+
+  it('shows the shortfall and shares nothing when the total is too small', () => {
+    expect(allocateMonth(4_000_000, needs, shares, SAVINGS)).toMatchObject({ funded: [{ amount: 3_500_000 }, { amount: 500_000 }], categories: [], shortfall: 500_000 })
+    expect(allocateMonth(0, needs, shares, SAVINGS).shortfall).toBe(4_500_000)
+  })
+
+  it('never loses a cent', () => {
+    for (let total = 0; total < 9_000_000; total += 7_919) {
+      const r = allocateMonth(total, needs, shares, SAVINGS)
+      expect(sum([...r.funded, ...r.categories].map((p) => p.amount))).toBe(total)
+    }
+  })
+})
+
+describe('automatic percentages', () => {
+  const row = (percentBp: number, isAuto = false, isSavings = false) => ({ percentBp, isAuto, isSavings })
+  it('share what the others leave, with the odd part going to Savings', () => {
+    expect(fillAutomatic([row(3500), row(3000), row(0, true, true), row(0, true)])).toEqual([3500, 3000, 1750, 1750])
+    expect(fillAutomatic([row(3333), row(0, true), row(0, true, true)])).toEqual([3333, 3333, 3334])
+    expect(fillAutomatic([row(10_000), row(500, true)])).toEqual([10_000, 0])
+  })
+  it('say so when the others use too much, and leave manual plans alone', () => {
+    expect(fillAutomatic([row(10_001), row(0, true)])).toBeNull()
+    expect(fillAutomatic([row(3500), row(1000)])).toEqual([3500, 1000])
   })
 })
