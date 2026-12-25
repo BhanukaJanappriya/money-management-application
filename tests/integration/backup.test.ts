@@ -16,8 +16,8 @@ const spend = (amount: number) => addExpense(ctx(), { amount, categoryId: idOf(c
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'pocketplan-'))
   folder = join(dir, 'backups')
-  vault = new Vault(join(dir, 'data'), COST)
-  recoveryKey = await vault.create('correct horse', (db) => createBudget({ db, today: '2026-01-04' }, setup({ income: 15_000_000 })))
+  vault = new Vault(join(dir, 'data'), () => undefined, COST)
+  recoveryKey = await vault.create('correct horse', (db) => createBudget({ db, today: '2026-01-04' }, setup({ sources: [{ name: 'Salary', currency: null, amount: 15_000_000, rate: null }] })))
 })
 afterEach(() => {
   vault.lock()
@@ -42,7 +42,7 @@ it('restores earlier data and keeps a safety copy of the current data', async ()
 
 it('restores on a new PC with the recovery key, and survives reopening', async () => {
   const file = readFileSync(join(folder, writeBackup(vault, folder, 'manual')!))
-  const other = new Vault(join(dir, 'other'), COST)
+  const other = new Vault(join(dir, 'other'), () => undefined, COST)
   expect(await restoreBackup(other, readBackup(file), { recoveryKey }, folder)).toBe(true)
   other.lock()
   expect(await other.unlock({ password: 'correct horse' })).toBe(true)

@@ -4,7 +4,7 @@ import type { Database } from './connection'
  * Numbered migrations. Never edit one that has been released: add a new one.
  * Amounts are integer cents, days are YYYY-MM-DD, months are YYYY-MM.
  */
-const MIGRATIONS: readonly { version: number; sql: string }[] = [
+export const MIGRATIONS: readonly { version: number; sql: string }[] = [
   {
     version: 1,
     sql: `
@@ -131,6 +131,65 @@ CREATE TABLE goal_contributions (
 CREATE TABLE month_closings (
   month TEXT PRIMARY KEY,
   policy TEXT NOT NULL CHECK (policy IN ('carry','savings'))
+) STRICT;
+`
+  },
+  {
+    version: 2,
+    sql: `
+-- Where money comes from. No currency means the budget's own currency.
+CREATE TABLE income_sources (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  currency TEXT,
+  deleted_at TEXT
+) STRICT;
+INSERT INTO income_sources (id, name, currency) VALUES (1, 'Adobe Stock', 'USD'), (2, 'Teaching', NULL), (3, 'Other income', NULL);
+
+-- The amount is always in the budget's currency. The other three remember what was really received.
+ALTER TABLE incomes ADD COLUMN source_id INTEGER REFERENCES income_sources(id);
+ALTER TABLE incomes ADD COLUMN original_amount INTEGER;
+ALTER TABLE incomes ADD COLUMN original_currency TEXT;
+ALTER TABLE incomes ADD COLUMN rate_micros INTEGER;
+UPDATE incomes SET source_id = 3;
+
+-- Automatic categories share whatever percentage the others leave free.
+ALTER TABLE categories ADD COLUMN is_auto INTEGER NOT NULL DEFAULT 0 CHECK (is_auto IN (0,1));
+-- A fixed amount every month, set aside before the percentages.
+ALTER TABLE categories ADD COLUMN fixed_amount INTEGER CHECK (fixed_amount >= 0);
+UPDATE categories SET is_auto = 1 WHERE kind = 'savings' AND archived_month IS NULL;
+UPDATE categories SET is_auto = 1 WHERE kind = 'normal' AND archived_month IS NULL AND lower(name) = 'other'
+  AND percent_bp = (SELECT percent_bp FROM categories WHERE kind = 'savings');
+
+-- The rules each month is split with, so later changes never touch it.
+-- Not active: the rules are saved, but the month still uses the split made by version 1.
+CREATE TABLE month_plans (
+  month TEXT PRIMARY KEY,
+  active INTEGER NOT NULL DEFAULT 0 CHECK (active IN (0,1))
+) STRICT;
+CREATE TABLE month_shares (
+  month TEXT NOT NULL REFERENCES month_plans(month) ON DELETE CASCADE,
+  category_id INTEGER NOT NULL REFERENCES categories(id),
+  percent_bp INTEGER NOT NULL CHECK (percent_bp BETWEEN 0 AND 10000),
+  PRIMARY KEY (month, category_id)
+) STRICT;
+CREATE TABLE month_commitments (
+  month TEXT NOT NULL REFERENCES month_plans(month) ON DELETE CASCADE,
+  bill_month_id INTEGER UNIQUE REFERENCES bill_months(id),
+  category_id INTEGER REFERENCES categories(id),
+  target INTEGER NOT NULL CHECK (target >= 0),
+  UNIQUE (month, category_id),
+  CHECK ((category_id IS NULL) <> (bill_month_id IS NULL))
+) STRICT;
+-- One split for the whole month. Replaces the allocations table, which stays for months split by version 1.
+CREATE TABLE month_allocations (
+  month TEXT NOT NULL REFERENCES month_plans(month) ON DELETE CASCADE,
+  category_id INTEGER REFERENCES categories(id),
+  bill_month_id INTEGER UNIQUE REFERENCES bill_months(id),
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  percent_bp INTEGER,
+  UNIQUE (month, category_id),
+  CHECK ((category_id IS NULL) <> (bill_month_id IS NULL))
 ) STRICT;
 `
   }

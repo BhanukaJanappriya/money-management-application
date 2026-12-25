@@ -49,11 +49,13 @@ export interface CategoryRow {
   kind: CategoryKind
   percent_bp: number
   is_daily: number
+  is_auto: number
+  fixed_amount: Cents | null
   archived_month: Month | null
 }
 
 export function allCategories(ctx: Context): CategoryRow[] {
-  return ctx.db.prepare('SELECT id, name, kind, percent_bp, is_daily, archived_month FROM categories ORDER BY sort_order, id').all() as CategoryRow[]
+  return ctx.db.prepare('SELECT id, name, kind, percent_bp, is_daily, is_auto, fixed_amount, archived_month FROM categories ORDER BY sort_order, id').all() as CategoryRow[]
 }
 
 export const activeCategories = (ctx: Context): CategoryRow[] => allCategories(ctx).filter((c) => c.archived_month === null)
@@ -75,12 +77,18 @@ export const LIVE_TRANSFERS = `
   SELECT t.* FROM transfers t LEFT JOIN expenses e ON e.id = t.expense_id
   WHERE t.deleted_at IS NULL AND (t.expense_id IS NULL OR e.deleted_at IS NULL)`
 
+/** What was shared out, from both ways of storing it. Months split by version 1 keep their own rows. */
+export const LIVE_ALLOCATIONS = `
+  SELECT i.month, a.category_id, a.bill_month_id, a.amount FROM allocations a JOIN incomes i ON i.id = a.income_id
+  WHERE i.deleted_at IS NULL AND i.month NOT IN (SELECT month FROM month_plans WHERE active = 1)
+  UNION ALL
+  SELECT month, category_id, bill_month_id, amount FROM month_allocations`
+
 /** Each bill month with the money set aside for it. `need` is zero for a skipped bill. */
 export const BILL_FUNDING = `
   SELECT bm.*,
     CASE bm.status WHEN 'skipped' THEN 0 ELSE bm.amount END AS need,
-    coalesce((SELECT sum(a.amount) FROM allocations a JOIN incomes i ON i.id = a.income_id
-              WHERE a.bill_month_id = bm.id AND i.deleted_at IS NULL), 0)
+    coalesce((SELECT sum(a.amount) FROM (${LIVE_ALLOCATIONS}) a WHERE a.bill_month_id = bm.id), 0)
     + coalesce((SELECT sum(t.amount) FROM (${LIVE_TRANSFERS}) t WHERE t.to_bill_month_id = bm.id), 0) AS funded
   FROM bill_months bm`
 
@@ -90,9 +98,8 @@ export function loadLedger(ctx: Context, first?: Month, last?: Month): Ledger {
   const savingsId = savingsCategory(ctx).id
   const flows = db
     .prepare(
-      `SELECT a.category_id AS categoryId, i.month AS month, 'allocated' AS type, sum(a.amount) AS amount
-         FROM allocations a JOIN incomes i ON i.id = a.income_id
-         WHERE i.deleted_at IS NULL AND a.category_id IS NOT NULL GROUP BY 1, 2
+      `SELECT category_id AS categoryId, month, 'allocated' AS type, sum(amount) AS amount
+         FROM (${LIVE_ALLOCATIONS}) WHERE category_id IS NOT NULL GROUP BY 1, 2
        UNION ALL
        SELECT category_id, substr(date, 1, 7), 'spent', -sum(amount) FROM expenses
          WHERE deleted_at IS NULL AND bill_month_id IS NULL GROUP BY 1, 2
@@ -128,6 +135,8 @@ export function categoryViews(ctx: Context, month: Month, ledger = loadLedger(ct
       kind: c.kind,
       percentBp: c.percent_bp,
       isDaily: c.is_daily === 1,
+      isAuto: c.is_auto === 1,
+      fixedAmount: c.fixed_amount,
       opening: row.opening,
       allocated: row.allocated,
       moved: row.moved + Math.max(0, row.swept),
@@ -163,7 +172,7 @@ class NeedsConfirmation extends Error {
 }
 
 /** Runs a change. If it would newly overspend something and is not confirmed, undoes it and reports why. */
-export function guarded<T>(ctx: Context, month: Month, confirm: boolean, work: () => T): { done: true; result: T } | { done: false; impact: Impact } {
+export function guarded<T>(ctx: Context, month: Month, confirm: boolean, work: () => T, checkBills = true): { done: true; result: T } | { done: false; impact: Impact } {
   const measure = (): { balances: Map<number, Cents>; bills: Map<number, { name: string; uncovered: Cents }> } => {
     const ledger = loadLedger(ctx, month, month)
     const horizon = [...ledger.keys()].at(-1)!
@@ -185,7 +194,7 @@ export function guarded<T>(ctx: Context, month: Month, confirm: boolean, work: (
           const now = after.balances.get(c.id) ?? 0
           return now < 0 && now < (before.balances.get(c.id) ?? 0) ? [{ name: c.name, balance: now }] : []
         }),
-        uncoveredBills: [...after.bills].flatMap(([id, b]) => (b.uncovered > (before.bills.get(id)?.uncovered ?? 0) ? [{ name: b.name, uncovered: b.uncovered }] : []))
+        uncoveredBills: !checkBills ? [] : [...after.bills].flatMap(([id, b]) => (b.uncovered > (before.bills.get(id)?.uncovered ?? 0) ? [{ name: b.name, uncovered: b.uncovered }] : []))
       }
       if (!confirm && impact.overspent.length + impact.uncoveredBills.length > 0) throw new NeedsConfirmation(impact)
       return { done: true as const, result }
@@ -197,7 +206,7 @@ export function guarded<T>(ctx: Context, month: Month, confirm: boolean, work: (
 }
 
 /** Marks a row deleted, or brings it back. */
-export function setDeleted(ctx: Context, table: 'incomes' | 'expenses' | 'transfers' | 'goals' | 'goal_contributions' | 'fixed_bills', id: number, deleted: boolean): void {
+export function setDeleted(ctx: Context, table: 'incomes' | 'expenses' | 'transfers' | 'goals' | 'goal_contributions' | 'fixed_bills' | 'income_sources', id: number, deleted: boolean): void {
   const { changes } = ctx.db.prepare(`UPDATE ${table} SET deleted_at = ? WHERE id = ?`).run(deleted ? new Date().toISOString() : null, id)
   if (changes === 0) throw new UserError('That entry no longer exists.')
 }

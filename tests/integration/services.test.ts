@@ -6,9 +6,21 @@ import { addExpense, expenseForm, listExpenses, removeExpense, restoreExpense, u
 import { getGoals, moveGoalMoney, removeGoal, restoreGoal, saveGoal, undoGoalMove } from '../../src/main/services/goals'
 import { addIncome, removeIncome, restoreIncome, updateIncome } from '../../src/main/services/income'
 import { exportCsv, getReports, getWrapUp, pendingWrapUp } from '../../src/main/services/reports'
+import type { Guarded } from '../../src/shared/api'
 import { balances, budget, idOf, view } from './helpers'
 
-const income = (ctx: Context, amount: number, month = ctx.today.slice(0, 7)) => addIncome(ctx, { amount, date: ctx.today, month, note: '' })
+const done = <T>(r: Guarded<T>): T => {
+  if (!r.done) throw new Error('asked for confirmation')
+  return r.result
+}
+/** Adds an income and gives back the split of the whole month. */
+const income = (ctx: Context, amount: number, month = ctx.today.slice(0, 7)) => {
+  const { id, after } = done(addIncome(ctx, { sourceId: 2, amount, rate: null, date: ctx.today, month, note: '', confirm: false }))
+  return { id, ...after }
+}
+const planOf = (ctx: Context) => [...getDashboard(ctx).categories, view(ctx, 'Home')].map(({ id, name, kind, percentBp, isDaily, isAuto, fixedAmount }) => ({ id, name, kind, percentBp, isDaily, isAuto, fixedAmount }))
+type Plan = ReturnType<typeof planOf>
+const save = (ctx: Context, categories: Plan, over: object = {}) => saveBudget(ctx, { categories, thisMonth: false, confirm: true, ...over })
 const spend = (ctx: Context, name: string, amount: number, over: object = {}) => addExpense(ctx, { amount, categoryId: idOf(ctx, name), date: ctx.today, note: '', ...over })
 const bill = (ctx: Context, name: string, month = ctx.today.slice(0, 7)) => billsForMonth(ctx, month).find((b) => b.name === name)!
 const count = (ctx: Context, sql: string) => ctx.db.prepare(sql).pluck().get() as number
@@ -20,19 +32,19 @@ describe('income', () => {
   it('splits the worked example and stores it', () => {
     const ctx = budget('2026-01-01')
     const b = income(ctx, 15_000_000)
-    expect(b.bills.map((x) => [x.name, x.amount])).toEqual([['Rent', 3_500_000], ['Internet', 500_000]])
+    expect(b.first.map((x) => [x.name, x.amount])).toEqual([['Rent', 3_500_000], ['Internet', 500_000]])
     expect(balances(ctx)).toEqual(SPLIT)
-    expect(count(ctx, 'SELECT sum(amount) FROM allocations')).toBe(15_000_000)
+    expect(count(ctx, 'SELECT sum(amount) FROM month_allocations')).toBe(15_000_000)
   })
 
   it('does not fund bills twice, and saves nothing if one step fails', () => {
     const ctx = budget('2026-01-01')
     income(ctx, 15_000_000)
-    expect(income(ctx, 1_000_000).bills).toEqual([])
-    ctx.db.exec("CREATE TRIGGER fail BEFORE INSERT ON allocations BEGIN SELECT raise(ABORT, 'disk'); END")
+    expect(income(ctx, 1_000_000)).toMatchObject({ total: 16_000_000, first: [{ name: 'Rent', amount: 3_500_000 }, { name: 'Internet', amount: 500_000 }] })
+    ctx.db.exec("CREATE TRIGGER fail BEFORE INSERT ON month_allocations BEGIN SELECT raise(ABORT, 'disk'); END")
     expect(() => income(ctx, 777)).toThrow('disk')
     expect(count(ctx, 'SELECT count(*) FROM incomes')).toBe(2)
-    expect(count(ctx, 'SELECT sum(amount) FROM allocations')).toBe(16_000_000)
+    expect(count(ctx, 'SELECT sum(amount) FROM month_allocations')).toBe(16_000_000)
   })
 
   it('shows the shortfall when income is below the bills', () => {
@@ -40,15 +52,16 @@ describe('income', () => {
     const b = income(ctx, 3_600_000)
     expect(b.shortfall).toBe(400_000)
     expect(b.categories).toEqual([])
-    expect(b.bills.find((x) => x.name === 'Internet')).toMatchObject({ amount: 100_000, stillNeeded: 400_000 })
-    expect(income(ctx, 1_400_000).bills).toMatchObject([{ name: 'Internet', amount: 400_000 }])
+    expect(b.first.find((x) => x.name === 'Internet')).toMatchObject({ amount: 100_000, stillNeeded: 400_000 })
+    expect(income(ctx, 1_400_000)).toMatchObject({ shortfall: 0, first: [{ name: 'Rent' }, { name: 'Internet', amount: 500_000 }] })
+    expect(balances(ctx)['Food']).toBe(350_000)
   })
 
   it('warns before an edit or delete overspends a category, and changes nothing until confirmed', () => {
     const ctx = budget('2026-01-01')
-    const { income: added } = income(ctx, 15_000_000)
+    const added = income(ctx, 15_000_000)
     spend(ctx, 'Food', 3_000_000)
-    const edit = { id: added.id, amount: 5_000_000, date: ctx.today, note: '' }
+    const edit = { id: added.id, sourceId: 2, amount: 5_000_000, rate: null, date: ctx.today, note: '' }
     expect(updateIncome(ctx, { ...edit, confirm: false })).toEqual({ done: false, impact: { overspent: [{ name: 'Food', balance: -2_650_000 }], uncoveredBills: [] } })
     expect(balances(ctx)['Transport']).toBe(SPLIT.Transport)
     expect(updateIncome(ctx, { ...edit, confirm: true }).done).toBe(true)
@@ -64,23 +77,21 @@ describe('income', () => {
     const ctx = budget('2026-01-01')
     const first = income(ctx, 15_000_000)
     income(ctx, 5_000_000)
-    removeIncome(ctx, { id: first.income.id, confirm: true })
+    removeIncome(ctx, { id: first.id, confirm: true })
     expect(bill(ctx, 'Rent').funded).toBe(3_500_000)
     expect(balances(ctx)['Food']).toBe(350_000)
   })
 
   it('keeps past months as they were when the plan changes', () => {
     const ctx = budget('2026-01-01')
-    const { income: january } = income(ctx, 15_000_000)
+    const january = income(ctx, 15_000_000)
     ctx.today = '2026-02-01'
     catchUp(ctx)
     const plan = view(ctx, 'Food')
-    saveBudget(ctx, {
-      categories: getDashboard(ctx).categories.concat(view(ctx, 'Home')).map(({ id, name, kind, percentBp, isDaily }) => ({ id, name, kind, isDaily, percentBp: name === 'Food' ? 4000 : name === 'Education' ? 1500 : percentBp }))
-    })
+    save(ctx, planOf(ctx).map((c) => ({ ...c, percentBp: c.name === 'Food' ? 4000 : c.name === 'Education' ? 1500 : c.percentBp })))
     saveBill(ctx, { id: getBills(ctx).templates[0]!.id, name: 'Rent', amount: 4_000_000, categoryId: idOf(ctx, 'Home'), dueDay: 5 })
     // Replaying January still uses January's rules.
-    updateIncome(ctx, { id: january.id, amount: 15_000_000, date: '2026-01-01', note: 'Salary', confirm: true })
+    updateIncome(ctx, { id: january.id, sourceId: 2, amount: 15_000_000, rate: null, date: '2026-01-01', note: 'Salary', confirm: true })
     expect(balances(ctx, '2026-01')).toEqual(SPLIT)
     expect(bill(ctx, 'Rent', '2026-01').amount).toBe(3_500_000)
     income(ctx, 15_000_000)
@@ -178,7 +189,7 @@ describe('bills', () => {
     const ctx = budget('2026-01-10')
     expect(uncoveredBills(ctx)).toMatchObject([{ name: 'Rent', uncovered: 3_500_000 }])
     const b = income(ctx, 15_000_000)
-    expect(b.bills[0]).toMatchObject({ name: 'Rent', amount: 3_500_000 })
+    expect(b.first[0]).toMatchObject({ name: 'Rent', amount: 3_500_000 })
     expect(uncoveredBills(ctx)).toEqual([])
     expect(balances(ctx)).toEqual(SPLIT)
   })
@@ -194,7 +205,7 @@ describe('bills', () => {
     expect(uncoveredBills(ctx)).toEqual([])
     expect(view(ctx, 'Food').balance).toBe(350_000)
     // A later income must not pay it again.
-    expect(income(ctx, 1_000_000).bills.map((b) => b.name)).toEqual(['Internet'])
+    expect(income(ctx, 1_000_000).first.map((b) => b.name)).toEqual(['Internet'])
   })
 
   it('sends money from a cheaper or skipped bill to Savings', () => {
@@ -264,19 +275,17 @@ describe('bills', () => {
 describe('budget', () => {
   it('refuses a plan that is not exactly 100, has no Savings, or repeats a name', () => {
     const ctx = budget('2026-01-01')
-    const plan = () => getDashboard(ctx).categories.map(({ id, name, kind, percentBp, isDaily }) => ({ id, name, kind, percentBp, isDaily }))
-    expect(() => saveBudget(ctx, { categories: plan().map((c) => (c.name === 'Food' ? { ...c, percentBp: 3499 } : c)) })).toThrow('exactly 100')
-    expect(() => saveBudget(ctx, { categories: plan().filter((c) => c.name !== 'Savings') })).toThrow('Savings')
-    expect(() => saveBudget(ctx, { categories: plan().map((c) => (c.name === 'Food' ? { ...c, name: 'other' } : c)) })).toThrow('same name')
-    expect(() => saveBudget(ctx, { categories: plan() })).toThrow('used by the bill')
+    const plan = () => planOf(ctx).filter((c) => c.name !== 'Home')
+    expect(() => save(ctx, plan().map((c) => (c.name === 'Food' ? { ...c, percentBp: 3499 } : c)))).toThrow('exactly 100')
+    expect(() => save(ctx, plan().filter((c) => c.name !== 'Savings'))).toThrow('Savings')
+    expect(() => save(ctx, plan().map((c) => (c.name === 'Food' ? { ...c, name: 'other' } : c)))).toThrow('same name')
+    expect(() => save(ctx, plan())).toThrow('used by the bill')
   })
 
   it('gives the money of a removed category to Savings', () => {
     const ctx = budget('2026-01-01')
     income(ctx, 15_000_000)
-    saveBudget(ctx, {
-      categories: [...getDashboard(ctx).categories, view(ctx, 'Home')].filter((c) => c.name !== 'Other').map(({ id, name, kind, percentBp, isDaily }) => ({ id, name, kind, isDaily, percentBp: name === 'Food' ? 4500 : percentBp }))
-    })
+    save(ctx, planOf(ctx).filter((c) => c.name !== 'Other').map((c) => ({ ...c, percentBp: c.name === 'Food' ? 4500 : c.percentBp })))
     expect(balances(ctx)).toEqual({ Food: SPLIT.Food, Transport: SPLIT.Transport, Education: SPLIT.Education, Investments: SPLIT.Investments, Savings: SPLIT.Savings + SPLIT.Other })
   })
 

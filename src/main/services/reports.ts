@@ -1,8 +1,8 @@
 import { addMonths, monthRange, type Month } from '../../core/dates'
-import { currencyOf, plainMoney, type Cents } from '../../core/money'
+import { currencyOf, plainMoney, RATE_DECIMALS, type Cents } from '../../core/money'
 import { toCsv } from '../../core/csv'
 import type { Reports, WrapUp } from '../../shared/api'
-import { categoryViews, currentMonth, getSetting, getSettings, loadLedger, type Context } from './context'
+import { categoryViews, currentMonth, getSetting, getSettings, LIVE_ALLOCATIONS, loadLedger, type Context } from './context'
 
 const totals = (ctx: Context, sql: string): Map<Month, Cents> => new Map(ctx.db.prepare(sql).raw().all() as [Month, Cents][])
 const incomeByMonth = (ctx: Context): Map<Month, Cents> => totals(ctx, 'SELECT month, sum(amount) FROM incomes WHERE deleted_at IS NULL GROUP BY 1')
@@ -28,7 +28,7 @@ export function getReports(ctx: Context, month: Month, count: number): Reports {
   const breakdown = ctx.db
     .prepare(
       `SELECT c.id AS categoryId, c.name,
-         coalesce((SELECT sum(a.amount) FROM allocations a JOIN incomes i ON i.id = a.income_id WHERE a.category_id = c.id AND i.month = @month AND i.deleted_at IS NULL), 0)
+         coalesce((SELECT sum(a.amount) FROM (${LIVE_ALLOCATIONS}) a WHERE a.category_id = c.id AND a.month = @month), 0)
          + coalesce((SELECT sum(bm.amount) FROM bill_months bm WHERE bm.category_id = c.id AND bm.month = @month AND bm.status <> 'skipped'), 0) AS planned,
          coalesce((SELECT sum(e.amount) FROM expenses e WHERE e.category_id = c.id AND substr(e.date, 1, 7) = @month AND e.deleted_at IS NULL), 0) AS actual
        FROM categories c ORDER BY c.sort_order, c.id`
@@ -64,7 +64,7 @@ export function pendingWrapUp(ctx: Context): WrapUp | null {
   return getSetting(ctx, 'wrapUpSeen') === month ? null : getWrapUp(ctx, month)
 }
 
-export function exportCsv(ctx: Context, kind: 'expenses' | 'summary'): string {
+export function exportCsv(ctx: Context, kind: 'expenses' | 'income' | 'summary'): string {
   const { decimals, code } = currencyOf(getSettings(ctx).currency)
   if (kind === 'expenses') {
     const rows = ctx.db
@@ -75,6 +75,22 @@ export function exportCsv(ctx: Context, kind: 'expenses' | 'summary'): string {
       .raw()
       .all() as [string, string, Cents, string, string][]
     return toCsv(['Date', 'Category', `Amount (${code})`, 'Note', 'Fixed bill'], rows.map(([date, category, amount, note, bill]) => [date, category, plainMoney(amount, decimals), note, bill]))
+  }
+  if (kind === 'income') {
+    const rows = ctx.db
+      .prepare(
+        `SELECT i.date, i.month, s.name, i.amount, i.original_currency, i.original_amount, i.rate_micros, i.note
+         FROM incomes i JOIN income_sources s ON s.id = i.source_id WHERE i.deleted_at IS NULL ORDER BY i.date, i.id`
+      )
+      .raw()
+      .all() as [string, string, string, Cents, string | null, Cents | null, number | null, string][]
+    return toCsv(
+      ['Date', 'For month', 'Source', `Amount (${code})`, 'Received in', 'Received amount', 'Rate', 'Note'],
+      rows.map(([date, month, source, amount, currency, original, rate, note]) => [
+        date, month, source, plainMoney(amount, decimals), currency ?? '',
+        currency === null ? '' : plainMoney(original!, currencyOf(currency).decimals), rate === null ? '' : plainMoney(rate, RATE_DECIMALS), note
+      ])
+    )
   }
   const income = incomeByMonth(ctx)
   const spent = spentByMonth(ctx)

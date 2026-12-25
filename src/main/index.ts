@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { ZodError } from 'zod'
 import { isDay, localDay, type Day } from '../core/dates'
 import { inputs, type Input, type Method, type Outputs, type Reply, type Theme } from '../shared/api'
-import { listBackups, readBackup, restoreBackup, writeBackup, type Backup } from './backup/backup'
+import { backUpBeforeUpgrade, listBackups, readBackup, restoreBackup, writeBackup, type Backup } from './backup/backup'
 import { UserError } from './errors'
 import { dataHandlers, type DataMethod } from './handlers'
 import { openKeyFile, Vault, writeSafely } from './security/vault'
@@ -33,7 +33,7 @@ function start(): void {
   prepareOffline()
   const dataFolder = app.getPath('userData')
   const preferencesFile = join(dataFolder, 'preferences.json')
-  const vault = new Vault(join(dataFolder, 'data'))
+  const vault = new Vault(join(dataFolder, 'data'), () => backUpBeforeUpgrade(vault, preferences.backupFolder, join(dataFolder, 'upgrade-backups')))
   let window: BrowserWindow | null = null
   let lastActivity = Date.now()
   let checkedDay: Day = ''
@@ -94,12 +94,12 @@ function start(): void {
     'app.setTheme': ({ theme }) => savePreferences({ theme }),
 
     'setup.create': async (input) => {
-      let breakdown: Outputs['setup.create']['breakdown'] = null
+      let split: Outputs['setup.create']['split'] = null
       const recoveryKey = await vault.create(input.password, (db) => {
-        breakdown = createBudget({ db, today: today() }, input)
+        split = createBudget({ db, today: today() }, input)
       })
       opened()
-      return { recoveryKey, breakdown }
+      return { recoveryKey, split }
     },
 
     'lock.lock': lock,

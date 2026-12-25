@@ -69,7 +69,7 @@ export function listBackups(folder: string): { name: string; createdAt: string; 
 }
 
 /** Writes a backup and checks it by reading it back. Works while locked too, since the data is copied encrypted. */
-export function writeBackup(vault: Vault, folder: string, type: 'auto' | 'manual' | 'before-restore', now = new Date()): string | null {
+export function writeBackup(vault: Vault, folder: string, type: 'auto' | 'manual' | 'before-restore' | 'before-upgrade', now = new Date()): string | null {
   const { database: source, keys } = vault.files
   const database = readFileSync(source)
   const header: Header = { createdAt: now.toISOString(), size: database.length, sha256: hash(database), keys: JSON.parse(readFileSync(keys, 'utf8')) as KeyFile }
@@ -90,6 +90,19 @@ export function writeBackup(vault: Vault, folder: string, type: 'auto' | 'manual
   parts(readFileSync(target))
   if (type === 'auto') for (const old of automatic.slice(KEEP - 1)) rmSync(join(folder, old.name), { force: true })
   return name
+}
+
+/** A normal backup, taken before older data is upgraded. Uses the second folder if the chosen one is missing, such as a USB drive. */
+export function backUpBeforeUpgrade(vault: Vault, folder: string, spare: string): void {
+  try {
+    writeBackup(vault, folder, 'before-upgrade')
+  } catch {
+    try {
+      writeBackup(vault, spare, 'before-upgrade')
+    } catch (error) {
+      throw new UserError(`Your data needs a small upgrade, but a backup could not be saved first, so nothing was changed. Please free some disk space and try again. (${(error as Error).message})`)
+    }
+  }
 }
 
 /** Checks a backup fully, copies the current data to a safety file, then switches over. Returns false for a wrong password. */

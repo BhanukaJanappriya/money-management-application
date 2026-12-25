@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { CarryPolicy, CategoryKind, GoalPlan, Status } from '../core/ledger'
 import { isDay, type Day, type Month } from '../core/dates'
-import { CURRENCIES, MAX_AMOUNT, type Cents } from '../core/money'
+import { CURRENCIES, MAX_AMOUNT, MAX_RATE, type Cents } from '../core/money'
 
 /* ---------- Input checks. The main process runs these on every call. ---------- */
 
@@ -19,7 +19,26 @@ const kind = z.enum(['normal', 'savings', 'investment', 'bills'])
 const byId = z.object({ id })
 const nothing = z.undefined()
 
-const category = z.object({ id: id.optional(), name, kind, percentBp, isDaily: z.boolean() })
+const currency = z.enum(CURRENCIES.map((c) => c.code) as [string, ...string[]])
+/** Millionths of this budget's currency for one unit of the other one. */
+const rate = z.number().int().positive('Enter the exchange rate.').max(MAX_RATE, 'That rate is too large.').nullable()
+const category = z.object({
+  id: id.optional(),
+  name,
+  kind,
+  percentBp,
+  isDaily: z.boolean(),
+  isAuto: z.boolean().optional(),
+  /** Investments only: set aside every month instead of a percentage. */
+  fixedAmount: z.number().int().min(0).max(MAX_AMOUNT).nullable().optional()
+})
+const rules = z.object({
+  active: z.boolean(),
+  shares: z.array(z.object({ categoryId: id, percentBp })),
+  fixed: z.array(z.object({ categoryId: id, target: z.number().int().min(0) }))
+})
+/** The amount is in the currency of the source. */
+const income = z.object({ sourceId: id, amount, rate, date: day, note })
 const expense = z.object({
   amount,
   categoryId: id,
@@ -35,11 +54,12 @@ export const inputs = {
   'app.setTheme': z.object({ theme: z.enum(['system', 'light', 'dark']) }),
 
   'setup.create': z.object({
-    currency: z.enum(CURRENCIES.map((c) => c.code) as [string, ...string[]]),
+    currency,
     password,
     categories: z.array(category.omit({ id: true })).min(1).max(40),
     bills: z.array(z.object({ name, amount, categoryIndex: z.number().int().min(0), dueDay, startMonth: month })).max(60),
-    income: amount.nullable()
+    /** Empty keeps the usual sources. */
+    sources: z.array(z.object({ name, currency: currency.nullable(), amount: amount.nullable(), rate })).max(20)
   }),
 
   'lock.lock': nothing,
@@ -50,16 +70,25 @@ export const inputs = {
 
   'dashboard.get': nothing,
   'budget.get': nothing,
-  'budget.save': z.object({ categories: z.array(category).min(1).max(60) }),
+  'budget.save': z.object({
+    categories: z.array(category).min(1).max(60),
+    /** Also split the current month again. Otherwise the change starts next month. */
+    thisMonth: z.boolean(),
+    confirm: z.boolean(),
+    /** For Undo: the exact rules this month had before. */
+    monthRules: rules.optional()
+  }),
   'transfer.add': z.object({ fromCategoryId: id, toCategoryId: id, amount }),
   'transfer.remove': byId,
 
-  'income.list': z.object({ month }),
-  'income.breakdown': byId,
-  'income.add': z.object({ amount, date: day, month, note }),
-  'income.update': z.object({ id, amount, date: day, note, confirm: z.boolean() }),
+  'income.month': z.object({ month }),
+  'income.add': income.extend({ month, confirm: z.boolean() }),
+  'income.update': income.extend({ id, confirm: z.boolean() }),
   'income.remove': z.object({ id, confirm: z.boolean() }),
   'income.restore': byId,
+  'source.save': z.object({ id: id.optional(), name, currency: currency.nullable() }),
+  'source.remove': byId,
+  'source.restore': byId,
 
   'expense.list': z.object({ text: z.string().max(200), categoryId: id.nullable(), from: day.nullable(), to: day.nullable() }),
   'expense.form': nothing,
@@ -87,11 +116,11 @@ export const inputs = {
   'reports.get': z.object({ month, months: z.number().int().min(1).max(36) }),
   'reports.wrapUp': z.object({ month }),
   'reports.dismissWrapUp': z.object({ month }),
-  'reports.export': z.object({ kind: z.enum(['expenses', 'summary']) }),
+  'reports.export': z.object({ kind: z.enum(['expenses', 'income', 'summary']) }),
 
   'settings.get': nothing,
   'settings.save': z.object({
-    currency: z.enum(CURRENCIES.map((c) => c.code) as [string, ...string[]]),
+    currency,
     carryPolicy: z.enum(['carry', 'savings']),
     autoLockMinutes: z.number().int().min(0).max(240)
   }),
@@ -124,6 +153,8 @@ export interface CategoryView {
   kind: CategoryKind
   percentBp: number
   isDaily: boolean
+  isAuto: boolean
+  fixedAmount: Cents | null
   opening: Cents
   allocated: Cents
   moved: Cents
@@ -168,13 +199,45 @@ export interface IncomeView {
   date: Day
   month: Month
   note: string
+  sourceId: number
+  /** Set when it was received in another currency. */
+  original: { currency: string; amount: Cents; rate: number } | null
 }
 
-export interface Breakdown {
-  income: IncomeView
-  bills: { name: string; amount: Cents; target: Cents; stillNeeded: Cents }[]
-  categories: { name: string; amount: Cents; percentBp: number }[]
+export interface SourceView {
+  id: number
+  name: string
+  /** Null means the budget's own currency. */
+  currency: string | null
+  /** The rate used last time, to save typing. */
+  lastRate: number | null
+  /** False once removed. It is only listed while it still has income this month. */
+  active: boolean
+  total: Cents
+  incomes: IncomeView[]
+}
+
+/** How everything received in one month is shared out. */
+export interface MonthSplit {
+  month: Month
+  total: Cents
+  /** Bills and fixed amounts, funded first and in this order. */
+  first: { key: string; name: string; amount: Cents; stillNeeded: Cents }[]
+  /** No percentage when the incomes of an old month used different ones. */
+  categories: { key: string; name: string; amount: Cents; percentBp: number | null }[]
   shortfall: Cents
+}
+
+export interface SplitChange {
+  before: MonthSplit
+  after: MonthSplit
+}
+export type IncomeChange = SplitChange & { id: number }
+export type MonthRules = z.infer<typeof rules>
+export interface BudgetSaved {
+  /** Set when the current month was split again. */
+  change: SplitChange | null
+  previous: MonthRules
 }
 
 export interface Impact {
@@ -262,7 +325,7 @@ export interface Outputs {
   'app.status': AppStatus
   'app.activity': void
   'app.setTheme': void
-  'setup.create': { recoveryKey: string; breakdown: Breakdown | null }
+  'setup.create': { recoveryKey: string; split: MonthSplit | null }
   'lock.lock': void
   'lock.unlock': boolean
   'lock.recover': boolean
@@ -270,15 +333,17 @@ export interface Outputs {
   'lock.newRecoveryKey': string | null
   'dashboard.get': Dashboard
   'budget.get': CategoryView[]
-  'budget.save': void
+  'budget.save': Guarded<BudgetSaved>
   'transfer.add': number
   'transfer.remove': void
-  'income.list': IncomeView[]
-  'income.breakdown': Breakdown
-  'income.add': Breakdown
-  'income.update': Guarded<Breakdown>
-  'income.remove': Guarded<null>
+  'income.month': { total: Cents; sources: SourceView[] }
+  'income.add': Guarded<IncomeChange>
+  'income.update': Guarded<IncomeChange>
+  'income.remove': Guarded<IncomeChange>
   'income.restore': void
+  'source.save': void
+  'source.remove': void
+  'source.restore': void
   'expense.list': { rows: ExpenseView[]; total: Cents; count: number }
   'expense.form': { categories: { id: number; name: string; balance: Cents }[]; lastCategoryId: number | null; notes: { note: string; categoryId: number }[] }
   'expense.add': ExpenseResult

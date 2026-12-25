@@ -12,7 +12,7 @@ let dir: string
 let vault: Vault
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'pocketplan-'))
-  vault = new Vault(dir, COST)
+  vault = new Vault(dir, () => undefined, COST)
 })
 afterEach(() => {
   vault.lock()
@@ -29,7 +29,7 @@ describe('vault', () => {
     await vault.create('correct horse', fill)
     vault.lock()
     expect(() => vault.db).toThrow('locked')
-    const again = new Vault(dir, COST)
+    const again = new Vault(dir, () => undefined, COST)
     expect(await again.unlock({ password: 'correct horse' })).toBe(true)
     expect(marker(again)).toBe('secret-groceries')
     again.lock()

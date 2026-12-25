@@ -1,107 +1,155 @@
-import { FULL_PERCENT, percentTotal, replayMonth, type Allocation, type IncomeWithRules, type Share } from '../../core/allocation'
+import { FULL_PERCENT, percentTotal } from '../../core/allocation'
 import { addMonths, monthOf, type Month } from '../../core/dates'
-import { sum, type Cents } from '../../core/money'
-import type { Breakdown, Guarded, IncomeView, Input } from '../../shared/api'
+import { convertMoney, currencyOf, MAX_AMOUNT, sum, type Cents } from '../../core/money'
+import type { Guarded, IncomeChange, IncomeView, Input, Outputs, SourceView } from '../../shared/api'
 import { UserError } from '../errors'
-import { catchUp, ensureBillMonths } from './bills'
-import { activeCategories, guarded, LIVE_TRANSFERS, savingsCategory, setDeleted, transaction, type Context } from './context'
+import { catchUp } from './bills'
+import { activeCategories, getSettings, guarded, setDeleted, transaction, type Context } from './context'
+import { copyOldRules, isOldMonth, monthSplit, recalculate } from './plan'
 
-const COLUMNS = 'id, amount, date, month, note'
+/* ---------- Where money comes from ---------- */
 
-function requireIncome(ctx: Context, id: number, includeDeleted = false): IncomeView {
-  const row = ctx.db.prepare(`SELECT ${COLUMNS} FROM incomes WHERE id = ? ${includeDeleted ? '' : 'AND deleted_at IS NULL'}`).get(id) as IncomeView | undefined
+interface SourceRow {
+  id: number
+  name: string
+  currency: string | null
+  deleted_at: string | null
+}
+
+const allSources = (ctx: Context): SourceRow[] => ctx.db.prepare('SELECT * FROM income_sources ORDER BY id').all() as SourceRow[]
+
+/** A source in the budget's own currency needs no exchange rate. */
+const foreign = (ctx: Context, source: SourceRow): string | null => (source.currency === getSettings(ctx).currency ? null : source.currency)
+
+export function setUpSources(ctx: Context, sources: Input<'setup.create'>['sources']): number[] {
+  if (sources.length === 0) return []
+  ctx.db.prepare('DELETE FROM income_sources').run()
+  return sources.map((s) => Number(ctx.db.prepare('INSERT INTO income_sources (name, currency) VALUES (?, ?)').run(s.name, s.currency).lastInsertRowid))
+}
+
+export function saveSource(ctx: Context, input: Input<'source.save'>): void {
+  const same = allSources(ctx).some((s) => s.deleted_at === null && s.id !== input.id && s.name.toLowerCase() === input.name.toLowerCase())
+  if (same) throw new UserError('You already have an income source with that name.')
+  if (input.id === undefined) ctx.db.prepare('INSERT INTO income_sources (name, currency) VALUES (?, ?)').run(input.name, input.currency)
+  else ctx.db.prepare('UPDATE income_sources SET name = ? WHERE id = ?').run(input.name, input.id)
+}
+
+/** Income already recorded from it stays. */
+export function removeSource(ctx: Context, id: number): void {
+  if (allSources(ctx).filter((s) => s.deleted_at === null && s.id !== id).length === 0) throw new UserError('Keep at least one income source.')
+  setDeleted(ctx, 'income_sources', id, true)
+}
+export const restoreSource = (ctx: Context, id: number): void => setDeleted(ctx, 'income_sources', id, false)
+
+/* ---------- Incomes ---------- */
+
+interface IncomeRow {
+  id: number
+  amount: Cents
+  date: string
+  month: Month
+  note: string
+  source_id: number
+  original_amount: Cents | null
+  original_currency: string | null
+  rate_micros: number | null
+}
+
+function requireIncome(ctx: Context, id: number, includeDeleted = false): IncomeRow {
+  const row = ctx.db.prepare(`SELECT * FROM incomes WHERE id = ? ${includeDeleted ? '' : 'AND deleted_at IS NULL'}`).get(id) as IncomeRow | undefined
   if (!row) throw new UserError('That income no longer exists.')
   return row
 }
 
-export function listIncomes(ctx: Context, month: Month): IncomeView[] {
-  return ctx.db.prepare(`SELECT ${COLUMNS} FROM incomes WHERE month = ? AND deleted_at IS NULL ORDER BY date DESC, id DESC`).all(month) as IncomeView[]
+const viewIncome = (r: IncomeRow): IncomeView => ({
+  id: r.id,
+  amount: r.amount,
+  date: r.date,
+  month: r.month,
+  note: r.note,
+  sourceId: r.source_id,
+  original: r.original_currency === null ? null : { currency: r.original_currency, amount: r.original_amount!, rate: r.rate_micros! }
+})
+
+export function getIncomeMonth(ctx: Context, month: Month): Outputs['income.month'] {
+  const incomes = (ctx.db.prepare('SELECT * FROM incomes WHERE month = ? AND deleted_at IS NULL ORDER BY date DESC, id DESC').all(month) as IncomeRow[]).map(viewIncome)
+  const lastRate = ctx.db.prepare('SELECT rate_micros FROM incomes WHERE original_currency = ? AND deleted_at IS NULL ORDER BY id DESC LIMIT 1').pluck()
+  const sources = allSources(ctx).map((s): SourceView => {
+    const mine = incomes.filter((i) => i.sourceId === s.id)
+    const currency = foreign(ctx, s)
+    return { id: s.id, name: s.name, currency, lastRate: currency === null ? null : ((lastRate.get(currency) as number | undefined) ?? null), active: s.deleted_at === null, total: sum(mine.map((i) => i.amount)), incomes: mine }
+  })
+  return { total: sum(incomes.map((i) => i.amount)), sources: sources.filter((s) => s.active || s.incomes.length > 0) }
 }
 
-/** Works out the month from the rules saved on each income, in the order they were added. */
-function replay(ctx: Context, month: Month): Allocation[] {
-  const incomes = ctx.db.prepare('SELECT id, amount FROM incomes WHERE month = ? AND deleted_at IS NULL ORDER BY id').all(month) as { id: number; amount: Cents }[]
-  const shares = ctx.db.prepare('SELECT category_id AS categoryId, percent_bp AS percentBp FROM income_shares WHERE income_id = ? ORDER BY rowid')
-  const bills = ctx.db.prepare(
-    'SELECT ib.bill_month_id AS billMonthId, ib.target, bm.priority FROM income_bills ib JOIN bill_months bm ON bm.id = ib.bill_month_id WHERE ib.income_id = ?'
+export const incomeTotal = (ctx: Context, month: Month): Cents =>
+  ctx.db.prepare('SELECT coalesce(sum(amount), 0) FROM incomes WHERE month = ? AND deleted_at IS NULL').pluck().get(month) as Cents
+
+/** Works out the amount in the budget's currency and what to remember about the original. */
+function received(ctx: Context, input: { sourceId: number; amount: Cents; rate: number | null }, keeps?: number): Pick<IncomeRow, 'amount' | 'original_amount' | 'original_currency' | 'rate_micros'> {
+  const source = allSources(ctx).find((s) => s.id === input.sourceId && (s.deleted_at === null || s.id === keeps))
+  if (!source) throw new UserError('That income source no longer exists. Please choose another one.')
+  const currency = foreign(ctx, source)
+  if (currency === null) return { amount: input.amount, original_amount: null, original_currency: null, rate_micros: null }
+  if (input.rate === null) throw new UserError('Enter the exchange rate.')
+  const amount = convertMoney(input.amount, currencyOf(currency), input.rate, currencyOf(getSettings(ctx).currency))
+  if (amount < 1) throw new UserError('That is worth less than one cent. Please check the amount and the rate.')
+  if (amount > MAX_AMOUNT) throw new UserError('That amount is too large. Please check the exchange rate.')
+  return { amount, original_amount: input.amount, original_currency: currency, rate_micros: input.rate }
+}
+
+/** Runs a change, splits the month again and reports what moved. */
+function change(ctx: Context, month: Month, confirm: boolean, checkBills: boolean, work: () => number): Guarded<IncomeChange> {
+  return guarded(
+    ctx,
+    month,
+    confirm,
+    () => {
+      const before = monthSplit(ctx, month)
+      const id = work()
+      recalculate(ctx, month)
+      catchUp(ctx)
+      return { id, before, after: monthSplit(ctx, month) }
+    },
+    checkBills
   )
-  return replayMonth(
-    incomes.map((i) => ({ incomeId: i.id, amount: i.amount, shares: shares.all(i.id) as Share[], bills: bills.all(i.id) as IncomeWithRules['bills'] })),
-    savingsCategory(ctx).id
-  )
 }
 
-function rewriteAllocations(ctx: Context, month: Month): void {
-  ctx.db.prepare('DELETE FROM allocations WHERE income_id IN (SELECT id FROM incomes WHERE month = ?)').run(month)
-  const add = ctx.db.prepare('INSERT INTO allocations (income_id, category_id, bill_month_id, amount, percent_bp) VALUES (?, ?, ?, ?, ?)')
-  for (const result of replay(ctx, month)) {
-    for (const bill of result.bills) add.run(result.incomeId, null, bill.billMonthId, bill.amount, null)
-    for (const part of result.categories) add.run(result.incomeId, part.categoryId, null, part.amount, part.percentBp)
-  }
-}
-
-export function addIncome(ctx: Context, input: Input<'income.add'>): Breakdown {
+export function addIncome(ctx: Context, input: Input<'income.add'>): Guarded<IncomeChange> {
   const natural = monthOf(input.date)
   if (input.date > ctx.today) throw new UserError('The date cannot be in the future.')
   if (input.month !== natural && input.month !== addMonths(natural, 1)) throw new UserError('Choose this month or the next one.')
-  return transaction(ctx, () => {
-    const shares = activeCategories(ctx).filter((c) => c.kind !== 'bills')
-    if (percentTotal(shares.map((c) => ({ percentBp: c.percent_bp }))) !== FULL_PERCENT) throw new UserError('Your percentages must total exactly 100. Please fix them in Budget first.')
-    ensureBillMonths(ctx, input.month)
-    const id = Number(ctx.db.prepare('INSERT INTO incomes (amount, date, month, note) VALUES (?, ?, ?, ?)').run(input.amount, input.date, input.month, input.note).lastInsertRowid)
-    const addShare = ctx.db.prepare('INSERT INTO income_shares VALUES (?, ?, ?)')
-    for (const c of shares) addShare.run(id, c.id, c.percent_bp)
-    // Money already moved to a bill by hand lowers what incomes need to give it.
-    ctx.db
-      .prepare(
-        `INSERT INTO income_bills
-         SELECT ?, bm.id, max(0, bm.amount - coalesce((SELECT sum(t.amount) FROM (${LIVE_TRANSFERS}) t WHERE t.to_bill_month_id = bm.id), 0))
-         FROM bill_months bm WHERE bm.month = ? AND bm.status <> 'skipped'`
-      )
-      .run(id, input.month)
-    rewriteAllocations(ctx, input.month)
-    catchUp(ctx)
-    return getBreakdown(ctx, id)
+  if (percentTotal(activeCategories(ctx).map((c) => ({ percentBp: c.percent_bp }))) !== FULL_PERCENT) throw new UserError('Your percentages must total exactly 100. Please fix them in Budget first.')
+  const money = received(ctx, input)
+  // More money never makes a bill worse off, so only categories are checked.
+  return change(ctx, input.month, input.confirm, false, () => {
+    const old = isOldMonth(ctx, input.month)
+    const id = Number(
+      ctx.db
+        .prepare('INSERT INTO incomes (amount, date, month, note, source_id, original_amount, original_currency, rate_micros) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(money.amount, input.date, input.month, input.note, input.sourceId, money.original_amount, money.original_currency, money.rate_micros).lastInsertRowid
+    )
+    if (old) copyOldRules(ctx, id, input.month)
+    return id
   })
 }
 
-export function getBreakdown(ctx: Context, id: number): Breakdown {
-  const income = requireIncome(ctx, id)
-  const all = replay(ctx, income.month)
-  const position = all.findIndex((a) => a.incomeId === id)
-  const mine = all[position]!
-  const funded = new Map<number, Cents>()
-  for (const a of all.slice(0, position + 1)) for (const b of a.bills) funded.set(b.billMonthId, (funded.get(b.billMonthId) ?? 0) + b.amount)
-  const targets = ctx.db
-    .prepare('SELECT bm.id, bm.name, ib.target FROM income_bills ib JOIN bill_months bm ON bm.id = ib.bill_month_id WHERE ib.income_id = ? ORDER BY bm.priority, bm.id')
-    .all(id) as { id: number; name: string; target: Cents }[]
-  const names = new Map(ctx.db.prepare('SELECT id, name FROM categories').raw().all() as [number, string][])
-  return {
-    income,
-    bills: targets
-      .map((t) => ({ name: t.name, target: t.target, amount: mine.bills.find((b) => b.billMonthId === t.id)?.amount ?? 0, stillNeeded: Math.max(0, t.target - (funded.get(t.id) ?? 0)) }))
-      .filter((b) => b.amount > 0 || b.stillNeeded > 0),
-    categories: mine.categories.map((c) => ({ name: names.get(c.categoryId) ?? '', amount: c.amount, percentBp: c.percentBp })),
-    shortfall: mine.shortfall
-  }
-}
-
-export function updateIncome(ctx: Context, input: Input<'income.update'>): Guarded<Breakdown> {
+export function updateIncome(ctx: Context, input: Input<'income.update'>): Guarded<IncomeChange> {
   const income = requireIncome(ctx, input.id)
   if (input.date > ctx.today) throw new UserError('The date cannot be in the future.')
-  return guarded(ctx, income.month, input.confirm, () => {
-    ctx.db.prepare('UPDATE incomes SET amount = ?, date = ?, note = ? WHERE id = ?').run(input.amount, input.date, input.note, input.id)
-    rewriteAllocations(ctx, income.month)
-    return getBreakdown(ctx, input.id)
+  const money = received(ctx, input, income.source_id)
+  return change(ctx, income.month, input.confirm, true, () => {
+    ctx.db
+      .prepare('UPDATE incomes SET amount = ?, date = ?, note = ?, source_id = ?, original_amount = ?, original_currency = ?, rate_micros = ? WHERE id = ?')
+      .run(money.amount, input.date, input.note, input.sourceId, money.original_amount, money.original_currency, money.rate_micros, input.id)
+    return input.id
   })
 }
 
-export function removeIncome(ctx: Context, { id, confirm }: Input<'income.remove'>): Guarded<null> {
-  const income = requireIncome(ctx, id)
-  return guarded(ctx, income.month, confirm, () => {
+export function removeIncome(ctx: Context, { id, confirm }: Input<'income.remove'>): Guarded<IncomeChange> {
+  return change(ctx, requireIncome(ctx, id).month, confirm, true, () => {
     setDeleted(ctx, 'incomes', id, true)
-    rewriteAllocations(ctx, income.month)
-    return null
+    return id
   })
 }
 
@@ -109,8 +157,6 @@ export function restoreIncome(ctx: Context, id: number): void {
   transaction(ctx, () => {
     const income = requireIncome(ctx, id, true)
     setDeleted(ctx, 'incomes', id, false)
-    rewriteAllocations(ctx, income.month)
+    recalculate(ctx, income.month)
   })
 }
-
-export const incomeTotal = (ctx: Context, month: Month): Cents => sum(listIncomes(ctx, month).map((i) => i.amount))

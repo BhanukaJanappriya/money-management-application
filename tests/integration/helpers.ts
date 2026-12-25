@@ -24,7 +24,7 @@ export const setup = (over: Partial<Input<'setup.create'>> = {}): Input<'setup.c
     { name: 'Rent', amount: 3_500_000, categoryIndex: 6, dueDay: 5, startMonth: '2026-01' },
     { name: 'Internet', amount: 500_000, categoryIndex: 6, dueDay: 31, startMonth: '2026-01' }
   ],
-  income: null,
+  sources: [],
   ...over
 })
 

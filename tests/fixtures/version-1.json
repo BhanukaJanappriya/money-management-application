@@ -1,0 +1,74 @@
+{
+  "today": "2026-03-02",
+  "balances": {
+    "2026-01": {
+      "Food": 4282099,
+      "Transport": 1433333,
+      "Education": 2366666,
+      "Investments": 2149999,
+      "Savings": 1633337,
+      "Other": 1433333
+    },
+    "2026-02": {
+      "Food": 4282099,
+      "Transport": -3566667,
+      "Education": 2366666,
+      "Investments": 2149999,
+      "Savings": 1833337,
+      "Other": 1433333
+    },
+    "2026-03": {
+      "Food": 8782102,
+      "Transport": -1466667,
+      "Education": 2916666,
+      "Investments": 3800000,
+      "Savings": 2733340,
+      "Other": 2533333
+    }
+  },
+  "bills": [
+    [
+      [
+        "Rent",
+        "paid",
+        3300000,
+        3500000
+      ],
+      [
+        "Internet",
+        "paid",
+        500000,
+        500000
+      ]
+    ],
+    [
+      [
+        "Rent",
+        "paid",
+        3500000,
+        3500000
+      ],
+      [
+        "Internet",
+        "skipped",
+        500000,
+        200000
+      ]
+    ],
+    [
+      [
+        "Rent",
+        "reserved",
+        3500000,
+        3500000
+      ],
+      [
+        "Internet",
+        "reserved",
+        500000,
+        500000
+      ]
+    ]
+  ],
+  "summary": "﻿Month,Income (LKR),Spent (LKR),Left (LKR),Savings and investments (LKR)\r\n2026-01,183333.34,50345.67,132987.67,37833.36\r\n2026-02,37000.00,85000.00,-48000.00,39833.36\r\n2026-03,150000.07,0.00,150000.07,67333.40\r\n"
+}

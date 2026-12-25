@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { openDatabase, type Database } from '../db/connection'
 import { migrate } from '../db/migrations'
@@ -37,6 +37,8 @@ export class Vault {
 
   constructor(
     readonly root: string,
+    /** Runs before older data is upgraded. If it throws, the data is left as it was. */
+    private readonly beforeUpgrade: () => void,
     private readonly cost?: number
   ) {}
 
@@ -151,7 +153,7 @@ export class Vault {
     const { database } = this.files
     const db = openDatabase(database, key)
     try {
-      migrate(db, (from) => copyFileSync(database, `${database}.before-upgrade-from-v${from}`))
+      migrate(db, this.beforeUpgrade)
     } catch (error) {
       db.close()
       throw error
