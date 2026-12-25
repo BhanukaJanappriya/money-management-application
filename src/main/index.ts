@@ -21,6 +21,11 @@ interface Preferences {
   lastBackupError: string | null
 }
 
+// Development keeps its own data, so trying things out never touches the installed app's budget.
+if (!app.isPackaged && !app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', join(app.getPath('appData'), 'PocketPlan Dev'))
+// Must match appId in electron-builder.yml, so Windows links the window, its icon and the shortcuts.
+app.setAppUserModelId(app.isPackaged ? 'com.pocketplan.app' : 'com.pocketplan.app.dev')
+
 if (!app.requestSingleInstanceLock()) app.quit()
 else start()
 
@@ -35,7 +40,7 @@ function start(): void {
   let picked: Backup | null = null
 
   const loadPreferences = (): Preferences => {
-    const defaults: Preferences = { theme: 'system', backupFolder: join(app.getPath('documents'), 'PocketPlan Backups'), lastBackupError: null }
+    const defaults: Preferences = { theme: 'system', backupFolder: join(app.getPath('documents'), app.isPackaged ? 'PocketPlan Backups' : 'PocketPlan Dev Backups'), lastBackupError: null }
     try {
       return existsSync(preferencesFile) ? { ...defaults, ...(JSON.parse(readFileSync(preferencesFile, 'utf8')) as Partial<Preferences>) } : defaults
     } catch {

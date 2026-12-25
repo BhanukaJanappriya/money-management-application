@@ -62,6 +62,8 @@ Your data lives in `%APPDATA%\PocketPlan`. Uninstalling the app does not delete 
 
 Requires Node.js 22.12 or newer on Windows.
 
+Development mode keeps its data in `%APPDATA%\PocketPlan Dev` and its backups in `Documents\PocketPlan Dev Backups`, so it never touches the budget in the installed app.
+
 ```
 npm install
 git config core.hooksPath .githooks
@@ -84,6 +86,7 @@ If Electron is missing after installing, run `node node_modules/electron/install
 - `src/main` is the Electron main process. Only it can reach the database, files and keys.
 - `src/preload` is a small typed bridge. The interface runs sandboxed with context isolation.
 - `src/renderer` is the React interface.
+- `build/icon.ico` is the app icon, made from `build/icon-source.png`.
 - `tests` holds unit, integration and end to end tests.
 
 Money is always stored as whole cents. Balances are calculated from the recorded entries and never stored, so a correction to an old entry is always reflected everywhere.
