@@ -37,7 +37,7 @@ test('backs up on close, restores a backup and stays offline', async ({ pocket }
   await unlock(page)
   await quickExpense(page, '20,000', 'Food')
   const food = page.getByRole('listitem').filter({ hasText: 'Food' }).first()
-  await expect(food).toContainText('18,500.00 left')
+  await expect(food).toContainText('15,000.00 left')
   await page.keyboard.press('Control+7')
   await pocket.shot('20-settings')
   await pocket.app.evaluate(({ dialog }, path) => {
@@ -52,7 +52,7 @@ test('backs up on close, restores a backup and stays offline', async ({ pocket }
   await page.getByRole('dialog').getByRole('button', { name: 'Restore' }).click()
   await expect(page.getByText('Backup restored.')).toBeVisible()
   await page.keyboard.press('Control+1')
-  await expect(food).toContainText('38,500.00 left')
+  await expect(food).toContainText('35,000.00 left')
   expect(readdirSync(pocket.backups).some((n) => n.includes('before-restore'))).toBe(true)
 
   await page.keyboard.press('Control+7')

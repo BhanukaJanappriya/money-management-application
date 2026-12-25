@@ -33,7 +33,7 @@ export function Reports() {
   const hasMonths = data.months.some((m) => m.income > 0 || m.spent > 0)
   const actualTotal = data.breakdown.reduce((t, b) => t + b.actual, 0)
   const largest = Math.max(1, ...data.breakdown.flatMap((b) => [b.planned, b.actual]))
-  const exportAs = async (kind: 'expenses' | 'summary'): Promise<void> => {
+  const exportAs = async (kind: 'expenses' | 'income' | 'summary'): Promise<void> => {
     const file = await act(() => call('reports.export', { kind }))
     if (file) toast(`Saved to ${file}`)
   }
@@ -44,6 +44,9 @@ export function Reports() {
         <>
           <Button onClick={() => void exportAs('expenses')}>
             <Download size={17} aria-hidden /> Export expenses
+          </Button>
+          <Button onClick={() => void exportAs('income')}>
+            <Download size={17} aria-hidden /> Export income
           </Button>
           <Button onClick={() => void exportAs('summary')}>
             <Download size={17} aria-hidden /> Export monthly summary

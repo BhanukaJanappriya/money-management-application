@@ -1,14 +1,14 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import { addMonths, monthName, monthOf } from '../../core/dates'
-import { CURRENCIES, sum } from '../../core/money'
-import type { Breakdown } from '../../shared/api'
+import { convertMoney, CURRENCIES, currencyOf, sum } from '../../core/money'
+import type { MonthSplit } from '../../shared/api'
 import { call } from '../api'
 import { moneyFor, useApp } from '../app-context'
-import { BudgetEditor, draftProblem, newKey, readPercent, type DraftCategory } from '../components/budget-editor'
-import { BreakdownList } from '../components/income'
+import { BudgetEditor, draftProblem, newKey, rowInput, settle, type DraftCategory } from '../components/budget-editor'
+import { ReceivedInput, readRate, SplitList } from '../components/income'
 import { PasswordInput, passwordProblem, RecoveryKey, RestoreBackup } from '../components/security'
-import { Brand, Button, Field, IconButton, MoneyInput, Toasts } from '../components/ui'
+import { Brand, Button, Field, IconButton, MoneyInput, Note, Toasts } from '../components/ui'
 
 interface DraftBill {
   key: string
@@ -20,17 +20,24 @@ interface DraftBill {
 }
 
 const starter = (): DraftCategory[] =>
-  (
+  settle((
     [
       ['Food', 'normal', '35', true],
       ['Transport', 'normal', '10', true],
       ['Education', 'normal', '20', false],
-      ['Investments', 'investment', '15', false],
-      ['Savings', 'savings', '10', false],
-      ['Other', 'normal', '10', true],
+      ['Investments', 'investment', '0', false],
+      ['Savings', 'savings', '0', false],
+      ['Other', 'normal', '0', true],
       ['Home and bills', 'bills', '0', false]
     ] as const
-  ).map(([name, kind, percent, isDaily]) => ({ key: newKey(), name, kind, percent, isDaily }))
+  ).map(([name, kind, percent, isDaily]) => ({ key: newKey(), name, kind, percent, isDaily, isAuto: name === 'Savings' || name === 'Other', fixed: '' })))
+
+interface DraftSource {
+  name: string
+  currency: string | null
+  amount: string
+  rate: string
+}
 
 const STEPS = ['Welcome', 'Password', 'Categories', 'Fixed bills', 'Income', 'Recovery key', 'Ready']
 
@@ -42,11 +49,15 @@ export function Wizard({ onDone }: { onDone: () => void }) {
   const [again, setAgain] = useState('')
   const [rows, setRows] = useState(starter)
   const [bills, setBills] = useState<DraftBill[]>([])
-  const [income, setIncome] = useState('')
+  const [sources, setSources] = useState<DraftSource[]>([
+    { name: 'Adobe Stock', currency: 'USD', amount: '', rate: '' },
+    { name: 'Teaching', currency: null, amount: '', rate: '' },
+    { name: 'Other income', currency: null, amount: '', rate: '' }
+  ])
   const [tried, setTried] = useState(false)
   const [busy, setBusy] = useState(false)
   const [restoring, setRestoring] = useState(false)
-  const [result, setResult] = useState<{ recoveryKey: string; breakdown: Breakdown | null } | null>(null)
+  const [result, setResult] = useState<{ recoveryKey: string; split: MonthSplit | null } | null>(null)
   const money = useMemo(() => moneyFor(currency), [currency])
   const month = monthOf(status.today)
 
@@ -56,15 +67,24 @@ export function Wizard({ onDone }: { onDone: () => void }) {
   const passwordErrors = tried ? passwordProblem(password, again) : {}
   const badBill = bills.some((b) => !b.name.trim() || !money.parse(b.amount))
 
+  /** Each source as it will be saved, with its worth in the budget's currency. */
+  const received = sources.map((s) => {
+    const from = s.currency === currency ? null : s.currency
+    const amount = (from === null ? money : moneyFor(from)).parse(s.amount)
+    const rate = from === null ? null : readRate(s.rate)
+    const worth = !amount ? 0 : from === null ? amount : rate ? convertMoney(amount, currencyOf(from), rate, money.currency) : 0
+    return { name: s.name, currency: from, amount: amount || null, rate, worth, bad: s.amount !== '' && worth === 0 }
+  })
+  const incomeTotal = sum(received.map((r) => r.worth))
+
   const create = async (skipIncome: boolean): Promise<void> => {
-    const cents = money.parse(income)
-    if (!skipIncome && !cents) return setTried(true)
+    if (!skipIncome && (incomeTotal === 0 || received.some((r) => r.bad))) return setTried(true)
     setBusy(true)
     const made = await act(() =>
       call('setup.create', {
         currency,
         password,
-        categories: rows.map((r) => ({ name: r.name, kind: r.kind, percentBp: readPercent(r.percent)!, isDaily: r.isDaily })),
+        categories: rows.map((r) => rowInput(r, money)),
         bills: bills.map((b) => ({
           name: b.name,
           amount: money.parse(b.amount)!,
@@ -72,7 +92,7 @@ export function Wizard({ onDone }: { onDone: () => void }) {
           dueDay: b.dueDay,
           startMonth: b.startsNext ? addMonths(month, 1) : month
         })),
-        income: skipIncome ? null : cents
+        sources: received.map(({ name, currency: from, amount, rate }) => ({ name, currency: from, amount: skipIncome ? null : amount, rate }))
       })
     )
     setBusy(false)
@@ -84,7 +104,7 @@ export function Wizard({ onDone }: { onDone: () => void }) {
     }
   }
   const next = (): void => {
-    const blocked = (step === 1 && Object.keys(passwordProblem(password, again)).length > 0) || (step === 2 && draftProblem(rows) !== null) || (step === 3 && badBill)
+    const blocked = (step === 1 && Object.keys(passwordProblem(password, again)).length > 0) || (step === 2 && draftProblem(rows, money) !== null) || (step === 3 && badBill)
     setTried(blocked)
     if (!blocked) setStep(step + 1)
   }
@@ -162,18 +182,32 @@ export function Wizard({ onDone }: { onDone: () => void }) {
         <Plus size={17} aria-hidden /> Add a bill
       </Button>
     </div>,
-    <div key="income" className="max-w-sm space-y-4">
-      <Field
-        label="Income"
-        error={tried && !money.parse(income) ? 'Enter an amount, or add it later.' : null}
-        hint={bills.length > 0 ? `${money.format(sum(bills.filter((b) => !b.startsNext).map((b) => money.parse(b.amount) ?? 0)))} goes to this month’s bills first.` : 'More money later in the month? You can add as many incomes as you need.'}
-      >
-        {(ids) => <MoneyInput {...ids} autoFocus money={money} value={income} onChange={setIncome} />}
-      </Field>
+    <div key="income" className="max-w-md space-y-4">
+      <p>Fill in what you have received so far. You can add more, or change these sources, at any time.</p>
+      {sources.map((s, i) => (
+        <ReceivedInput
+          key={s.name}
+          label={s.name}
+          money={money}
+          currency={received[i]!.currency}
+          amount={s.amount}
+          rate={s.rate}
+          onAmount={(amount) => setSources(sources.map((x) => (x === s ? { ...x, amount } : x)))}
+          onRate={(rate) => setSources(sources.map((x) => (x === s ? { ...x, rate } : x)))}
+          error={tried && received[i]!.bad && !received[i]!.amount ? 'Check this amount.' : null}
+          rateError={tried && received[i]!.bad && !received[i]!.rate ? 'Enter the exchange rate.' : null}
+        />
+      ))}
+      <p className="flex justify-between border-t border-line pt-3 font-semibold">
+        <span>Total income</span>
+        <span className="money" data-testid="income-total">{money.format(incomeTotal)}</span>
+      </p>
+      {tried && incomeTotal === 0 && <Note tone="near">Enter at least one amount, or add it later.</Note>}
+      {bills.length > 0 && <p className="text-sm text-soft">{money.format(sum(bills.filter((b) => !b.startsNext).map((b) => money.parse(b.amount) ?? 0)))} goes to this month’s bills first.</p>}
     </div>,
     <div key="key" className="max-w-xl">{result && <RecoveryKey value={result.recoveryKey} action="Continue" onDone={() => setStep(6)} />}</div>,
     <div key="ready" className="max-w-md">
-      {result?.breakdown ? <BreakdownList data={result.breakdown} money={money} /> : <p>Add your income on the Dashboard whenever you are ready.</p>}
+      {result?.split ? <SplitList split={result.split} money={money} /> : <p>Add your income on the Dashboard whenever you are ready.</p>}
     </div>
   ]
   return (

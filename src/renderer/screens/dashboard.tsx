@@ -1,10 +1,9 @@
-import { useState } from 'react'
 import { Plus } from 'lucide-react'
 import { dayName, monthName } from '../../core/dates'
 import type { BillMonthView, CategoryView } from '../../shared/api'
 import { call } from '../api'
 import { useApp, useData, useMoney } from '../app-context'
-import { IncomeListDialog } from '../components/income'
+import { IncomePanel } from '../components/income'
 import { Bar, Button, Empty, Note, Page, Panel, StatusLabel } from '../components/ui'
 import { WrapUpView } from '../components/wrap-up'
 import { BillStatusLabel } from './bills'
@@ -50,12 +49,11 @@ export function Dashboard({ nav }: { nav: Navigation }) {
   const money = useMoney()
   const { act } = useApp()
   const data = useData('dashboard.get')
-  const [incomes, setIncomes] = useState(false)
   if (!data) return null
   const upcoming = data.bills.filter((b) => b.status !== 'paid' && b.status !== 'skipped')
   const short = data.uncovered.reduce((total, b) => total + b.uncovered, 0)
   const figures = [
-    { label: 'Income', value: money.format(data.income) },
+    { label: 'Total income', value: money.format(data.income) },
     { label: 'Spent, bills included', value: money.format(data.spent) },
     { label: 'Income minus spending', value: money.format(data.remaining) }
   ]
@@ -64,7 +62,7 @@ export function Dashboard({ nav }: { nav: Navigation }) {
       title={monthName(data.month)}
       actions={
         <>
-          <Button className="px-5" onClick={nav.addIncome} title="Ctrl+I">
+          <Button className="px-5" onClick={() => nav.addIncome()} title="Ctrl+I">
             <Plus size={18} aria-hidden /> Add income
           </Button>
           <Button look="main" className="px-5" onClick={nav.addExpense} title="Ctrl+N">
@@ -105,19 +103,14 @@ export function Dashboard({ nav }: { nav: Navigation }) {
             <div key={f.label}>
               <dt className="text-sm text-soft">{f.label}</dt>
               <dd className="money text-lg font-semibold">{f.value}</dd>
-              {f.label === 'Income' && data.income > 0 && (
-                <button type="button" className="text-sm font-medium text-accent underline underline-offset-2" onClick={() => setIncomes(true)}>
-                  See or change
-                </button>
-              )}
             </div>
           ))}
         </dl>
       </section>
       {data.income === 0 && (
         <Panel>
-          <Empty title="Start the month with your income" action={<Button look="main" onClick={nav.addIncome}>Add income</Button>}>
-            PocketPlan sets your bills aside and shares out the rest.
+          <Empty title="Start the month with your income" action={<Button look="main" onClick={() => nav.addIncome()}>Add income</Button>}>
+            Add each income on its own. PocketPlan totals them, sets your bills aside and shares out the rest.
           </Empty>
         </Panel>
       )}
@@ -129,19 +122,21 @@ export function Dashboard({ nav }: { nav: Navigation }) {
             ))}
           </ul>
         </Panel>
-        <Panel title="Upcoming bills" action={<Button small look="quiet" onClick={() => nav.go('bills')}>See all</Button>}>
-          {upcoming.length > 0 ? (
-            <ul className="-my-2.5">
-              {upcoming.map((b) => (
-                <UpcomingBill key={b.billId} bill={b} />
-              ))}
-            </ul>
-          ) : (
-            <Empty title={data.bills.length ? 'All bills are done' : 'No fixed bills yet'}>{data.bills.length ? 'Nothing more is due this month.' : 'Add rent, internet and similar costs in Bills.'}</Empty>
-          )}
-        </Panel>
+        <div className="space-y-5">
+          <IncomePanel month={data.month} onAdd={nav.addIncome} />
+          <Panel title="Upcoming bills" action={<Button small look="quiet" onClick={() => nav.go('bills')}>See all</Button>}>
+            {upcoming.length > 0 ? (
+              <ul className="-my-2.5">
+                {upcoming.map((b) => (
+                  <UpcomingBill key={b.billId} bill={b} />
+                ))}
+              </ul>
+            ) : (
+              <Empty title={data.bills.length ? 'All bills are done' : 'No fixed bills yet'}>{data.bills.length ? 'Nothing more is due this month.' : 'Add rent, internet and similar costs in Bills.'}</Empty>
+            )}
+          </Panel>
+        </div>
       </div>
-      {incomes && <IncomeListDialog month={data.month} onClose={() => setIncomes(false)} />}
     </Page>
   )
 }

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState, type ComponentType } from 'react'
 import { CalendarClock, ChartColumn, ChartPie, LayoutDashboard, Lock, ReceiptText, Settings as Gear, Target } from 'lucide-react'
-import type { Breakdown } from '../../shared/api'
+import type { IncomeChange } from '../../shared/api'
 import { call } from '../api'
 import { useApp } from '../app-context'
 import { ExpenseForm } from '../components/expense-form'
-import { BreakdownDialog, IncomeForm } from '../components/income'
+import { ChangeDialog, IncomeForm } from '../components/income'
 import { Brand, Toasts } from '../components/ui'
 import { Bills } from './bills'
 import { Budget } from './budget'
@@ -18,7 +18,7 @@ export type ScreenName = 'dashboard' | 'expenses' | 'budget' | 'bills' | 'goals'
 
 export interface Navigation {
   go: (screen: ScreenName) => void
-  addIncome: () => void
+  addIncome: (sourceId?: number) => void
   addExpense: () => void
 }
 
@@ -36,7 +36,8 @@ export function Shell() {
   const { reloadStatus } = useApp()
   const [screen, setScreen] = useState<ScreenName>('dashboard')
   const [open, setOpen] = useState<'income' | 'expense' | null>(null)
-  const [breakdown, setBreakdown] = useState<Breakdown | null>(null)
+  const [sourceId, setSourceId] = useState<number>()
+  const [added, setAdded] = useState<{ change: IncomeChange; undo: () => Promise<unknown> } | null>(null)
   const lock = useCallback(() => void call('lock.lock').then(reloadStatus), [reloadStatus])
 
   useEffect(() => {
@@ -51,7 +52,10 @@ export function Shell() {
         if (key === 'n') e.preventDefault()
         return
       } else if (key === 'n') setOpen('expense')
-      else if (key === 'i') setOpen('income')
+      else if (key === 'i') {
+        setSourceId(undefined)
+        setOpen('income')
+      }
       else if (target) setScreen(target.name)
       else return
       e.preventDefault()
@@ -60,7 +64,10 @@ export function Shell() {
     return () => window.removeEventListener('keydown', onKey)
   }, [lock])
 
-  const nav: Navigation = { go: setScreen, addIncome: () => setOpen('income'), addExpense: () => setOpen('expense') }
+  const nav: Navigation = { go: setScreen, addIncome: (id) => {
+    setSourceId(id)
+    setOpen('income')
+  }, addExpense: () => setOpen('expense') }
   const View = SCREENS.find((s) => s.name === screen)!.view
   const item = 'flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left'
   return (
@@ -84,14 +91,15 @@ export function Shell() {
       {open === 'expense' && <ExpenseForm onClose={() => setOpen(null)} />}
       {open === 'income' && (
         <IncomeForm
+          sourceId={sourceId}
           onClose={() => setOpen(null)}
-          onSaved={(b) => {
+          onSaved={(change, undo) => {
             setOpen(null)
-            setBreakdown(b)
+            setAdded({ change, undo })
           }}
         />
       )}
-      {breakdown && <BreakdownDialog data={breakdown} onClose={() => setBreakdown(null)} />}
+      {added && <ChangeDialog {...added} onClose={() => setAdded(null)} />}
       <Toasts />
     </div>
   )

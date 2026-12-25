@@ -1,43 +1,62 @@
 import { useState } from 'react'
 import { ArrowRightLeft } from 'lucide-react'
+import { addMonths, monthName, monthOf } from '../../core/dates'
 import { sum } from '../../core/money'
-import type { CategoryView, Outputs } from '../../shared/api'
+import type { CategoryView, Impact, Outputs, SplitChange } from '../../shared/api'
 import { call } from '../api'
-import { useApp, useData, useMoney } from '../app-context'
-import { BudgetEditor, draftProblem, readPercent, showPercent, type DraftCategory } from '../components/budget-editor'
+import { useApp, useData, useMoney, type Money } from '../app-context'
+import { BudgetEditor, draftProblem, rowInput, showPercent, type DraftCategory } from '../components/budget-editor'
+import { ChangeDialog, ImpactList } from '../components/income'
 import { Button, Confirm, Dialog, Field, MoneyInput, Page, Panel } from '../components/ui'
 
-const draftOf = (rows: CategoryView[]): DraftCategory[] => rows.map((c) => ({ key: String(c.id), id: c.id, name: c.name, kind: c.kind, percent: showPercent(c.percentBp), isDaily: c.isDaily }))
+const draftOf = (rows: CategoryView[], money: Money): DraftCategory[] =>
+  rows.map((c) => ({
+    key: String(c.id), id: c.id, name: c.name, kind: c.kind, percent: showPercent(c.percentBp), isDaily: c.isDaily,
+    isAuto: c.isAuto, fixed: c.fixedAmount === null ? '' : money.plain(c.fixedAmount)
+  }))
 
 export function Budget() {
   const categories = useData('budget.get')
   const bills = useData('bills.get')
-  return categories && bills ? <Editor key={categories.map((c) => `${c.id}${c.name}${c.percentBp}${c.isDaily}`).join()} categories={categories} bills={bills} /> : null
+  const { status } = useApp()
+  const income = useData('income.month', { month: monthOf(status.today) })
+  const [changed, setChanged] = useState<{ change: SplitChange; undo: () => Promise<unknown> } | null>(null)
+  if (!categories || !bills || !income) return null
+  return (
+    <>
+      <Editor key={categories.map((c) => `${c.id}${c.name}${c.percentBp}${c.isDaily}${c.isAuto}${c.fixedAmount}`).join()} categories={categories} bills={bills} hasIncome={income.total > 0} onChanged={(change, undo) => setChanged({ change, undo })} />
+      {changed && <ChangeDialog {...changed} onClose={() => setChanged(null)} />}
+    </>
+  )
 }
 
-function Editor({ categories, bills }: { categories: CategoryView[]; bills: Outputs['bills.get'] }) {
+function Editor({ categories, bills, hasIncome, onChanged }: { categories: CategoryView[]; bills: Outputs['bills.get']; hasIncome: boolean; onChanged: (change: SplitChange, undo: () => Promise<unknown>) => void }) {
   const money = useMoney()
-  const { act, toast } = useApp()
-  const [rows, setRows] = useState(() => draftOf(categories))
+  const { status, act, toast } = useApp()
+  const [rows, setRows] = useState(() => draftOf(categories, money))
+  const [impact, setImpact] = useState<Impact | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [moving, setMoving] = useState(false)
-  const changed = JSON.stringify(rows) !== JSON.stringify(draftOf(categories))
+  const changed = JSON.stringify(rows) !== JSON.stringify(draftOf(categories, money))
   const removed = categories.filter((c) => !rows.some((r) => r.id === c.id))
   const spending = categories.filter((c) => c.kind !== 'bills')
 
-  const save = async (): Promise<void> => {
-    setConfirming(false)
-    const done = await act(() =>
-      call('budget.save', {
-        categories: rows.map((r) => ({ ...(r.id === undefined ? {} : { id: r.id }), name: r.name, kind: r.kind, percentBp: readPercent(r.percent)!, isDaily: r.isDaily }))
-      }).then(() => true)
-    )
-    if (done) toast('Budget saved. Your next income uses it.')
+  const next = monthName(addMonths(monthOf(status.today), 1))
+  const input = (all: DraftCategory[]) => all.map((r) => ({ ...(r.id === undefined ? {} : { id: r.id }), ...rowInput(r, money) }))
+
+  const save = async (thisMonth: boolean, confirm = false): Promise<void> => {
+    const result = await act(() => call('budget.save', { categories: input(rows), thisMonth, confirm }))
+    if (!result) return
+    if (!result.done) return setImpact(result.impact)
+    const { change, previous } = result.result
+    const undo = () => call('budget.save', { categories: input(draftOf(categories, money)), thisMonth, confirm: true, monthRules: previous })
+    if (change) onChanged(change, undo)
+    else toast(hasIncome ? `Budget saved. It starts in ${next}.` : 'Budget saved.', undo)
   }
   return (
     <Page
       title="Budget"
-      intro="Choose how each income is shared out after your fixed bills. Changes apply to your next income. Money already shared out stays where it is."
+      intro="Choose how each month’s income is shared out after your bills. Finished months never change."
       actions={
         <Button onClick={() => setMoving(true)}>
           <ArrowRightLeft size={17} aria-hidden /> Move money
@@ -47,10 +66,10 @@ function Editor({ categories, bills }: { categories: CategoryView[]; bills: Outp
       <Panel title="How your income is split">
         <BudgetEditor rows={rows} onChange={setRows} money={money} billsTotal={sum(bills.templates.map((b) => b.amount))} startIncome="100,000" />
         <div className="mt-6 flex justify-end gap-2">
-          <Button disabled={!changed} onClick={() => setRows(draftOf(categories))}>
+          <Button disabled={!changed} onClick={() => setRows(draftOf(categories, money))}>
             Discard changes
           </Button>
-          <Button look="main" disabled={!changed || draftProblem(rows) !== null} onClick={() => (removed.length ? setConfirming(true) : void save())}>
+          <Button look="main" disabled={!changed || draftProblem(rows, money) !== null} onClick={() => (removed.length > 0 || hasIncome ? setConfirming(true) : void save(false))}>
             Save budget
           </Button>
         </div>
@@ -81,9 +100,24 @@ function Editor({ categories, bills }: { categories: CategoryView[]; bills: Outp
           </tbody>
         </table>
       </Panel>
-      {confirming && (
-        <Confirm title={`Remove ${removed.map((c) => c.name).join(', ')}?`} action="Remove and save" danger onConfirm={() => void save()} onClose={() => setConfirming(false)}>
-          <p>Anything left in it moves to Savings. Past expenses stay in your history.</p>
+      {confirming && !impact && (
+        <Dialog title={removed.length > 0 ? `Remove ${removed.map((c) => c.name).join(', ')}?` : 'When should this start?'} onClose={() => setConfirming(false)}>
+          <div className="space-y-2">
+            {removed.length > 0 && <p>Anything left in it moves to Savings. Past expenses stay in your history.</p>}
+            {hasIncome && <p>You already have income this month. You can keep its split as it is, or split it again with the new budget.</p>}
+          </div>
+          <div className="mt-6 flex flex-wrap justify-end gap-2">
+            <Button onClick={() => setConfirming(false)}>Cancel</Button>
+            {hasIncome && <Button onClick={() => void save(true)}>Use for this month too</Button>}
+            <Button look="main" onClick={() => void save(false)}>
+              {hasIncome ? `Start in ${next}` : 'Remove and save'}
+            </Button>
+          </div>
+        </Dialog>
+      )}
+      {impact && (
+        <Confirm title="This leaves you short" action="Save anyway" onConfirm={() => void save(true, true)} onClose={() => setImpact(null)}>
+          <ImpactList impact={impact} money={money} />
         </Confirm>
       )}
       {moving && <MoveMoney categories={spending} onClose={() => setMoving(false)} />}
