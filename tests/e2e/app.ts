@@ -89,7 +89,9 @@ export async function setUp({ page, shot }: Pocket): Promise<string> {
   await next.click()
   await shot('05-ready')
   await page.getByRole('button', { name: 'Open my dashboard' }).click()
-  await page.getByRole('heading', { name: 'Your categories' }).waitFor()
+  await page.getByRole('navigation').waitFor()
+  // Exact, because the setup summary also mentions "your categories".
+  await page.getByRole('heading', { name: 'Your categories', exact: true }).waitFor()
   return key
 }
 
