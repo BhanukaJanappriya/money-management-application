@@ -15,17 +15,22 @@ Offline personal money manager for Windows. One user, one PC. Must feel simple f
 - `src/shared`: types and zod input schemas used on both sides.
 - `src/renderer`: React interface.
 - Balances are always calculated from rows. Never store running totals.
-- Database changes need a new numbered migration. Never edit a released one.
+- Database changes need a new numbered migration. Never edit a released one. Test it on `tests/fixtures`, which holds data written by older versions. A backup is saved before upgrading.
 
 ## Allocation rules
-1. Adding income funds unfunded bills of that month first, in priority order. Bills are never funded twice.
-2. The remainder splits by percentage (must total exactly 100). Shares round down, leftover cents go to Savings.
-3. Income and allocations save in one transaction. Show the breakdown with Undo.
+1. A month is split from its total income, so the order incomes are entered in never matters. Bills come first by priority, then fixed amounts (investments).
+2. The remainder splits by percentage (must total exactly 100). Categories marked Auto (Savings and Other at first) share equally what the others leave. Shares round down, leftover cents go to Savings.
+3. Income and allocations save in one transaction. Show what changed, with Undo.
 4. Income below the bills: fund by priority, show the shortfall, percentage categories get nothing.
-5. Editing or deleting an income replays that month with the rules saved on each income, and warns if a category becomes overspent.
-6. Changes to percentages or bills affect future allocations only.
+5. Any change to an income splits that month again with the rules saved for that month (`month_plans`), and warns if a category becomes overspent. Finished months split by version 1 keep the old income by income method (`services/plan.ts`).
+6. Budget changes start next month. The user can choose to use them for this month too. Finished months never change.
 7. Unspent money carries over in its category. A setting can move it to Savings instead. Overspending carries over too.
 8. Overspending is allowed after a warning, with an offer to move money from another category.
+
+## Income
+- Every income belongs to a source. A source may have its own currency, such as USD. The user types the exchange rate, since the app is offline.
+- `incomes.amount` is always in the budget's currency. The original amount, currency and rate (whole millionths) are kept beside it.
+- Only one budget currency at a time. Other currencies exist only on incomes.
 
 ## Bills
 - Logged automatically on the due date, or at the next unlock. Unique per (bill, month): never logged twice.

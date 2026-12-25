@@ -2,11 +2,13 @@
 
 An offline personal money manager for Windows 10 and 11.
 
-At the start of the month you add your income. PocketPlan sets aside your fixed bills, splits the rest across your categories by percentage, and tracks every expense against those amounts. Everything is stored in an encrypted database on your own PC. The app never goes online.
+Add each income as it arrives. PocketPlan totals the month, sets aside your fixed bills and investments, splits the rest across your categories by percentage, and tracks every expense against those amounts. Everything is stored in an encrypted database on your own PC. The app never goes online.
 
 ## What it does
 
-- **Splits your income.** Bills first, in order of importance, then your percentages. Leftover cents go to Savings.
+- **Keeps your income sources apart.** Adobe Stock, Teaching and others each have their own total, and the month's total updates by itself. A source can be in another currency, such as US dollars: type the amount and the rate your bank gave you.
+- **Splits your income.** Bills first, in order of importance, then a fixed amount for investments, then your percentages. Leftover cents go to Savings.
+- **Balances the percentages for you.** Savings and Other are marked Auto, so they share whatever the other categories leave and the total stays at 100%.
 - **Shows what is safe to spend today**, based on your daily spending categories and the days left in the month.
 - **Records fixed bills for you** on the day they are due, even if the app was closed that day.
 - **Quick expenses.** Press Ctrl+N on any screen.
@@ -17,16 +19,15 @@ At the start of the month you add your income. PocketPlan sets aside your fixed 
 
 ### An example
 
-Income of 150,000 with rent of 35,000 and internet of 5,000 leaves 110,000 to share out:
+Teaching pays 150,000 and Adobe Stock pays $100 at 300, so the total is 180,000. Rent of 35,000, internet of 5,000 and 10,000 for investments come off first, which leaves 130,000 to share out:
 
 | Category | Share | Amount |
 | --- | --- | --- |
-| Food | 35% | 38,500 |
-| Education | 20% | 22,000 |
-| Investments | 15% | 16,500 |
-| Transport | 10% | 11,000 |
-| Savings | 10% | 11,000 |
-| Other | 10% | 11,000 |
+| Food | 35% | 45,500 |
+| Education | 20% | 26,000 |
+| Transport | 10% | 13,000 |
+| Savings | Auto, 17.5% | 22,750 |
+| Other | Auto, 17.5% | 22,750 |
 
 ## Install
 
@@ -45,14 +46,15 @@ Income of 150,000 with rent of 35,000 and internet of 5,000 leaves 110,000 to sh
 | Ctrl+1 to Ctrl+7 | Switch screen |
 | Ctrl+L | Lock |
 
-- **Changed your percentages or a bill?** The change applies from your next income. Earlier months keep the values used at the time.
+- **Changed your budget?** It starts next month, or choose **Use for this month too** to split this month again. Finished months never change.
+- **Income sources** are on the Dashboard. Choose **Edit sources** to add, rename or remove one.
 - **Was a bill different this month?** Use **Correct amount** in Bills. A cheaper bill sends the difference to Savings.
 - **Date boxes** follow the date format in your Windows region settings.
 - **Unspent money** stays in its category. Settings can move it to Savings instead.
 
 ## Backups
 
-PocketPlan saves a backup each time you close it and keeps the last 10. They go to `Documents\PocketPlan Backups` unless you choose another folder in Settings. A folder on a USB drive also protects you if the PC breaks.
+PocketPlan saves a backup each time you close it and keeps the last 10. It also saves one before a new version upgrades your data. They go to `Documents\PocketPlan Backups` unless you choose another folder in Settings. A folder on a USB drive also protects you if the PC breaks.
 
 To restore, use **Settings, Restore a backup**, or the link on the first or lock screen. You need the password or recovery key from the time the backup was made. The file is checked first, and a safety copy of your current data is saved before anything is replaced.
 
